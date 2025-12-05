@@ -25,6 +25,8 @@ import "{{this.path}}";
 abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
     {{#each contracts}}
     {{this.name}} {{camel this.name}};
+    {{#if this.isDynamic}}address[] {{camel this.name}}_s;
+    {{/if}}
     {{/each}}
     
     /// === Setup === ///
@@ -32,8 +34,21 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
     function setup() internal virtual override {
         {{#each contracts}}
         {{camel this.name}} = new {{this.name}}(); // TODO: Add parameters here
+        {{#if this.isDynamic}}
+        {{camel this.name}}_s.push(address({{camel this.name}}));
+        {{/if}}
         {{/each}}
     }
+
+    /// === Dynamic deploy helpers === ///
+    {{#each contracts}}
+    {{#if this.isDynamic}}
+    function _getRandom{{pascal this.name}}(uint8 index) internal view returns (address) {
+        return {{camel this.name}}_s[index % {{camel this.name}}_s.length];
+    }
+
+    {{/if}}
+    {{/each}}
 
     /// === MODIFIERS === ///
     /// Prank admin and actor

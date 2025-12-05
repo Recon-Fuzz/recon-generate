@@ -85,6 +85,7 @@ async function main() {
         .option('--admin <spec>', 'Mark functions as admin: e.g. "A:{foo(uint256),bar()},B:{baz(address)}"')
         .option('--name <suite>', 'Suite name; affects folder (recon-name) and Crytic artifacts')
         .option('--mock <names>', 'Comma-separated contract names to generate mocks for')
+        .option('--dynamic-deploy <names>', 'Comma-separated contract names to enable dynamic deploy lists')
         .option('--debug', 'Print debug info about filters and selection')
         .option('--list', 'List available contracts/functions (after filters) and exit')
         .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
@@ -103,6 +104,9 @@ async function main() {
     const adminFilter = parseFilter(opts.admin);
     const mockSet = opts.mock
         ? new Set(String(opts.mock).split(',').map((s: string) => s.trim()).filter(Boolean))
+        : undefined;
+    const dynamicDeploySet = opts.dynamicDeploy
+        ? new Set(String(opts.dynamicDeploy).split(',').map((s: string) => s.trim()).filter(Boolean))
         : undefined;
 
     const suiteRaw = opts.name ? String(opts.name).trim() : '';
@@ -132,6 +136,7 @@ async function main() {
         force: !!opts.force,
         forceBuild: !!opts.forceBuild,
         mocks: mockSet,
+        dynamicDeploy: dynamicDeploySet,
         suiteNameSnake: suiteSnake,
         suiteNamePascal: suitePascal,
     });

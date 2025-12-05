@@ -112,17 +112,27 @@ export function registerHelpers(handlebars: typeof Handlebars) {
                     .join("\n            ")
                 : "";
 
+        const inputNames = abi.inputs.map((input: ParamDefinition, index: number) => {
+            if (input.name && input.name.trim() !== "") {
+                return input.name;
+            }
+            if (input.type === "tuple") {
+                return `empty${index}`;
+            }
+            return `arg${index}`;
+        });
+
 
         if (mode === Mode.NORMAL || mode === Mode.FAIL) {
             return `
     function ${contractName}_${abi.name}(${abi.inputs
                     .map(
                         (input: ParamDefinition) =>
-                            `${conditionallyAddMemoryLocation(input.type, extractType(input))} ${input.name}`
+                            `${conditionallyAddMemoryLocation(input.type, extractType(input))} ${inputNames[abi.inputs.indexOf(input)]}`
                     )
                     .join(", ")}) public ${modifiersStr}{
         ${contractName}.${abi.name}${valueStr}(${abi.inputs
-                    .map((input: ParamDefinition) => input.name ? input.name : getDefaultValue(input.type))
+                    .map((input: ParamDefinition, index: number) => inputNames[index] || getDefaultValue(input.type))
                     .join(", ")});${mode === 'fail'
                         ? `
         t(false, "${contractName}_${abi.name}");`
@@ -134,17 +144,17 @@ export function registerHelpers(handlebars: typeof Handlebars) {
     function ${contractName}_${abi.name}(${abi.inputs
                     .map(
                         (input: ParamDefinition) =>
-                            `${conditionallyAddMemoryLocation(input.type, extractType(input))} ${input.name}`
+                            `${conditionallyAddMemoryLocation(input.type, extractType(input))} ${inputNames[abi.inputs.indexOf(input)]}`
                     )
                     .join(", ")}) public ${modifiersStr}{
         ${hasOutputs ? `${outputs}
         try ${contractName}.${abi.name}${valueStr}(${abi.inputs
-                        .map((input: ParamDefinition) => input.name ? input.name : getDefaultValue(input.type))
+                        .map((input: ParamDefinition, index: number) => inputNames[index] || getDefaultValue(input.type))
                         .join(", ")}) returns (${returnTypes}) {
             ${assignValues}
         }`
                     : `try ${contractName}.${abi.name}(${abi.inputs
-                        .map((input: ParamDefinition) => input.name ? input.name : getDefaultValue(input.type))
+                        .map((input: ParamDefinition, index: number) => inputNames[index] || getDefaultValue(input.type))
                         .join(", ")}) {}`
                 } catch {
           ${hasOutputs ? "  " : "  "}t(false, "${contractName}_${abi.name}");

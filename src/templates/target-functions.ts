@@ -18,6 +18,11 @@ import {Panic} from "@recon/Panic.sol";
 import { {{pascal this}}Targets } from "./targets/{{pascal this}}Targets.sol";
 {{/each}}
 
+// Dynamic deploy contract types
+{{#each dynamicContracts}}
+import "{{this.path}}";
+{{/each}}
+
 abstract contract TargetFunctions is
     {{#each contracts}}{{pascal this}}Targets{{#unless @last}},
     {{/unless}}{{/each}}
@@ -28,6 +33,14 @@ abstract contract TargetFunctions is
     /// AUTO GENERATED TARGET FUNCTIONS - WARNING: DO NOT DELETE OR MODIFY THIS LINE ///
 {{#each functions}}
 {{functionDefinition this}}
+{{/each}}
+
+    /// AUTO GENERATED DYNAMIC DEPLOY SWITCHES ///
+{{#each dynamicContracts}}
+    function switch{{pascal this.name}}(uint8 entropy) public {
+        {{camel this.name}} = {{this.name}}(_getRandom{{pascal this.name}}(entropy));
+    }
+
 {{/each}}
 }
 `, { noEscape: true });

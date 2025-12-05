@@ -23,6 +23,7 @@ export interface GeneratorOptions {
     forceBuild?: boolean;
     admin?: Map<string, Set<string>>;
     mocks?: Set<string>;
+    dynamicDeploy?: Set<string>;
     suiteNameSnake: string;
     suiteNamePascal: string;
 }
@@ -535,7 +536,13 @@ export class ReconGenerator {
 
         const reconConfig = await this.loadReconConfig(filteredContracts);
 
-        const tm = new TemplateManager(this.foundryRoot, this.options.suiteDir, this.options.suiteNameSnake, this.options.suiteNamePascal);
+        const tm = new TemplateManager(
+            this.foundryRoot,
+            this.options.suiteDir,
+            this.options.suiteNameSnake,
+            this.options.suiteNamePascal,
+            this.options.dynamicDeploy ?? new Set()
+        );
         await tm.generateTemplates(filteredContracts, reconConfig);
     }
 

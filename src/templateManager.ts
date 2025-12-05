@@ -4,7 +4,7 @@ import * as templates from './templates';
 import { Actor, FunctionDefinitionParams, Mode, ContractMetadata } from './types';
 
 export class TemplateManager {
-    constructor(private foundryRoot: string, private suiteDir: string, private suiteNameSnake: string, private suiteNamePascal: string) {}
+    constructor(private foundryRoot: string, private suiteDir: string, private suiteNameSnake: string, private suiteNamePascal: string, private dynamicDeploy: Set<string> = new Set()) {}
 
     private skipList(): string[] {
         const suiteRel = path.relative(this.foundryRoot, this.suiteDir);
@@ -163,6 +163,11 @@ export class TemplateManager {
             allContractNames,
         } = this.collectFunctions(contracts, reconConfig);
 
+        const contractsForSetup = enabledContracts.map(contract => ({ ...contract, isDynamic: this.dynamicDeploy.has(contract.name) }));
+        const dynamicContracts = enabledContracts
+            .filter(contract => this.dynamicDeploy.has(contract.name))
+            .map(c => ({ name: c.name, path: c.path }));
+
         const suiteRel = path.relative(this.foundryRoot, this.suiteDir);
         const suffix = this.suiteNameSnake ? `-${this.suiteNameSnake}` : '';
         const cryticTesterName = `CryticTester${this.suiteNamePascal}`;
@@ -178,10 +183,11 @@ export class TemplateManager {
             [path.join(suiteRel, `${cryticTesterName}.sol`)]: templates.cryticTesterTemplate({ cryticTesterName, suiteNameSuffix: suffix }),
             [path.join(suiteRel, `${cryticToFoundryName}.sol`)]: templates.cryticToFoundryTemplate({ cryticToFoundryName }),
             [path.join(suiteRel, 'Properties.sol')]: templates.propertiesTemplate({}),
-            [path.join(suiteRel, 'Setup.sol')]: templates.setupTemplate({ contracts: enabledContracts }),
+            [path.join(suiteRel, 'Setup.sol')]: templates.setupTemplate({ contracts: contractsForSetup }),
             [path.join(suiteRel, 'TargetFunctions.sol')]: templates.targetFunctionsTemplate({
                 functions: nonSeparatedFunctions,
                 contracts: allContractNames,
+                dynamicContracts,
             }),
             [path.join(suiteTargetsDir, 'AdminTargets.sol')]: templates.adminTargetsTemplate({ functions: adminFunctions }),
             [path.join(suiteTargetsDir, 'DoomsdayTargets.sol')]: templates.doomsdayTargetsTemplate({}),
