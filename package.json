@@ -1,6 +1,6 @@
 {
   "name": "recon-generate",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "CLI to scaffold Recon fuzzing suite inside Foundry projects",
   "main": "dist/index.js",
   "bin": {
@@ -11,6 +11,12 @@
     "prepare": "npm run build"
   },
   "license": "GPL-2.0",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE.md",
+    "package.json"
+  ],
   "dependencies": {
     "abi-to-mock": "^1.0.4",
     "case": "^1.6.3",

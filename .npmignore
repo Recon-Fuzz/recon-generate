@@ -1,0 +1,10 @@
+node_modules
+src
+.recon
+dist/*.map
+*.tsbuildinfo
+coverage
+test
+tests
+tmp
+*.log
