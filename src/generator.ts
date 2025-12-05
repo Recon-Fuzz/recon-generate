@@ -2,6 +2,7 @@ import { exec } from 'child_process';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import AbiToMock from 'abi-to-mock';
+import parser from '@solidity-parser/parser';
 import { TemplateManager } from './templateManager';
 import { Actor, ContractMetadata, Mode } from './types';
 import { fileExists, getEnvPath } from './utils';
@@ -29,6 +30,7 @@ export interface GeneratorOptions {
 export class ReconGenerator {
     private generatedMocks: Set<string> = new Set();
     private allowedMockNames: Set<string> = new Set();
+    private contractKindCache: Map<string, Map<string, 'contract' | 'interface' | 'library' | 'unknown'>> = new Map();
 
     constructor(private foundryRoot: string, private options: GeneratorOptions) {}
 
@@ -144,6 +146,48 @@ export class ReconGenerator {
         }
     }
 
+    private async getContractKind(sourcePath: string, contractName: string): Promise<'contract' | 'interface' | 'library' | 'unknown'> {
+        const absPath = path.isAbsolute(sourcePath) ? sourcePath : path.join(this.foundryRoot, sourcePath);
+        let fileCache = this.contractKindCache.get(absPath);
+        if (fileCache && fileCache.has(contractName)) {
+            return fileCache.get(contractName)!;
+        }
+
+        let content: string;
+        try {
+            content = await fs.readFile(absPath, 'utf8');
+        } catch (e) {
+            this.logDebug('Failed to read source when determining contract kind', { sourcePath, error: String(e) });
+            return 'unknown';
+        }
+
+        let ast: any;
+        try {
+            ast = parser.parse(content, { tolerant: true });
+        } catch (e) {
+            this.logDebug('Failed to parse source when determining contract kind', { sourcePath, error: String(e) });
+            return 'unknown';
+        }
+
+        fileCache = fileCache ?? new Map();
+        let kind: 'contract' | 'interface' | 'library' | 'unknown' = 'unknown';
+        const children = (ast as any)?.children;
+        if (Array.isArray(children)) {
+            for (const node of children) {
+                if (node?.type === 'ContractDefinition' && node.name === contractName) {
+                    if (node.kind === 'contract' || node.kind === 'interface' || node.kind === 'library') {
+                        kind = node.kind;
+                    }
+                    break;
+                }
+            }
+        }
+
+        fileCache.set(contractName, kind);
+        this.contractKindCache.set(absPath, fileCache);
+        return kind;
+    }
+
     private async findSourceContracts(): Promise<ContractMetadata[]> {
         const contracts: ContractMetadata[] = [];
         const outDir = this.outDir();
@@ -172,20 +216,16 @@ export class ReconGenerator {
                             for (const [sourcePath, contractName] of Object.entries(metadata.settings.compilationTarget)) {
                                 const lowerPath = sourcePath.toLowerCase();
                                 const lowerName = String(contractName).toLowerCase();
-                                // Skip interfaces, libraries, and mocks by convention, unless explicitly allowed (generated mocks)
                                 const isGeneratedMock = this.generatedMocks.has(String(contractName));
-                                if (!isGeneratedMock) {
-                                    if (
-                                        lowerPath.includes('/interface') ||
-                                        lowerPath.includes('/interfaces') ||
-                                        lowerPath.includes('/lib/') ||
-                                        lowerPath.includes('/libraries') ||
-                                        lowerPath.includes('/library') ||
-                                        lowerPath.includes('/mock') ||
-                                        lowerName.includes('mock')
-                                    ) {
-                                        continue;
-                                    }
+                                const contractKind = await this.getContractKind(sourcePath, String(contractName));
+
+                                if (contractKind === 'interface' || contractKind === 'library') {
+                                    this.logDebug('Skipping non-contract artifact', { contractName, sourcePath, contractKind });
+                                    continue;
+                                }
+
+                                if (!isGeneratedMock && (lowerPath.includes('/mock') || lowerName.includes('mock'))) {
+                                    continue;
                                 }
 
                                 const relativeJson = path.relative(this.foundryRoot, filePath);
