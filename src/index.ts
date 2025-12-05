@@ -1,0 +1,150 @@
+#!/usr/bin/env node
+import { Command } from 'commander';
+import * as path from 'path';
+import { snake, pascal } from 'case';
+import { ReconGenerator, FilterSpec } from './generator';
+import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
+
+type ParsedFilter = {
+    contractOnly: Set<string>;
+    functions: Map<string, Set<string>>;
+};
+
+function parseFilter(input?: string): ParsedFilter | undefined {
+    if (!input) return undefined;
+    const contractOnly = new Set<string>();
+    const functions = new Map<string, Set<string>>();
+
+    const splitTopLevel = (s: string): string[] => {
+        const out: string[] = [];
+        let buf = '';
+        let depth = 0;
+        for (let i = 0; i < s.length; i++) {
+            const ch = s[i];
+            if (ch === '(') depth++;
+            else if (ch === ')') depth = Math.max(0, depth - 1);
+            if ((ch === ',' || ch === '|') && depth === 0) {
+                out.push(buf.trim());
+                buf = '';
+                continue;
+            }
+            buf += ch;
+        }
+        if (buf.trim()) out.push(buf.trim());
+        return out;
+    };
+
+    const addFn = (contract: string, fn: string) => {
+        const normalized = fn.replace(/^\{/, '').replace(/\}$/, '').trim();
+        if (!normalized) return;
+        if (!functions.has(contract)) functions.set(contract, new Set());
+        functions.get(contract)!.add(normalized);
+    };
+
+    let currentContract: string | undefined;
+    for (const raw of splitTopLevel(String(input))) {
+        const token = raw.trim();
+        if (!token) continue;
+
+        if (token.includes(':')) {
+            const [contractPart, fnPart] = token.split(':', 2);
+            const contract = contractPart.trim();
+            if (!contract) continue;
+            currentContract = contract;
+            if (fnPart && fnPart.trim()) {
+                const pieces = splitTopLevel(fnPart);
+                for (const p of pieces) addFn(contract, p);
+            }
+            continue;
+        }
+
+        // Function token attached to last contract
+        if ((token.startsWith('{') || token.includes('(')) && currentContract) {
+            addFn(currentContract, token);
+            continue;
+        }
+
+        // Standalone contract
+        currentContract = token;
+        contractOnly.add(token);
+    }
+
+    return { contractOnly, functions };
+}
+
+async function main() {
+    const program = new Command();
+
+    program
+        .name('recon-generate')
+        .description('Scaffold Recon fuzzing suite inside a Foundry project')
+        .option('-o, --output <path>', 'Custom output folder for tests (recon will be appended if missing)')
+        .option('-r, --recon <path>', 'Path to recon.json configuration')
+        .option('--include <spec>', 'Include filter: e.g. "A,B:{foo(uint256)|bar(address)},C"')
+        .option('--exclude <spec>', 'Exclude filter: e.g. "A:{foo(uint256)},D" or just "B"')
+        .option('--admin <spec>', 'Mark functions as admin: e.g. "A:{foo(uint256),bar()},B:{baz(address)}"')
+        .option('--name <suite>', 'Suite name; affects folder (recon-name) and Crytic artifacts')
+        .option('--mock <names>', 'Comma-separated contract names to generate mocks for')
+        .option('--debug', 'Print debug info about filters and selection')
+        .option('--list', 'List available contracts/functions (after filters) and exit')
+        .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
+        .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .parse(process.argv);
+
+    const opts = program.opts();
+    const workspaceRoot = process.cwd();
+
+    const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+    const foundryRoot = path.dirname(foundryConfig);
+
+    const includeFilter = parseFilter(opts.include);
+    const excludeFilter = parseFilter(opts.exclude);
+    const adminFilter = parseFilter(opts.admin);
+    const mockSet = opts.mock
+        ? new Set(String(opts.mock).split(',').map((s: string) => s.trim()).filter(Boolean))
+        : undefined;
+
+    const suiteRaw = opts.name ? String(opts.name).trim() : '';
+    const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+    const suitePascal = suiteRaw ? pascal(suiteRaw) : '';
+    const suiteFolderName = suiteSnake ? `recon-${suiteSnake}` : 'recon';
+
+    const baseOut = opts.output ? String(opts.output) : await getTestFolder(foundryRoot);
+    const baseOutPath = path.isAbsolute(baseOut) ? baseOut : path.join(foundryRoot, baseOut);
+    const suiteDir = path.join(baseOutPath, suiteFolderName);
+
+    const reconDefaultName = suiteSnake ? `recon-${suiteSnake}.json` : 'recon.json';
+    const reconPath = opts.recon
+        ? (path.isAbsolute(opts.recon) ? opts.recon : path.join(workspaceRoot, opts.recon))
+        : (await fileExists(path.join(foundryRoot, reconDefaultName))
+            ? path.join(foundryRoot, reconDefaultName)
+            : path.join(foundryRoot, '.recon', reconDefaultName));
+
+    const generator = new ReconGenerator(foundryRoot, {
+        suiteDir,
+        reconConfigPath: reconPath,
+        foundryConfigPath: foundryConfig,
+        include: includeFilter,
+        exclude: excludeFilter,
+        admin: adminFilter ? adminFilter.functions : undefined,
+        debug: !!opts.debug,
+        force: !!opts.force,
+        forceBuild: !!opts.forceBuild,
+        mocks: mockSet,
+        suiteNameSnake: suiteSnake,
+        suiteNamePascal: suitePascal,
+    });
+
+    if (opts.list) {
+        await generator.listAvailable();
+        return;
+    }
+
+    await generator.run();
+}
+
+main().catch(err => {
+    console.error('recon-generate failed:', err.message || err);
+    process.exit(1);
+});
