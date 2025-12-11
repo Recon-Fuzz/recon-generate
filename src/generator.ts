@@ -94,7 +94,7 @@ export class ReconGenerator {
         if (await fileExists(chimeraPath)) {
             return;
         }
-        await this.runCmd('forge install Recon-Fuzz/chimera --no-git', this.foundryRoot);
+        await this.runCmd('forge install Recon-Fuzz/chimera', this.foundryRoot);
     }
 
     private async installSetupHelpers() {
@@ -102,7 +102,7 @@ export class ReconGenerator {
         if (await fileExists(setupPath)) {
             return;
         }
-        await this.runCmd('forge install Recon-Fuzz/setup-helpers --no-git', this.foundryRoot);
+        await this.runCmd('forge install Recon-Fuzz/setup-helpers', this.foundryRoot);
     }
 
     private async updateRemappings() {
