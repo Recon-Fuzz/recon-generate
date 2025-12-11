@@ -4,6 +4,7 @@ import * as path from 'path';
 import { snake, pascal } from 'case';
 import { ReconGenerator, FilterSpec } from './generator';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
+import { runLink } from './link';
 
 type ParsedFilter = {
     contractOnly: Set<string>;
@@ -90,63 +91,104 @@ async function main() {
         .option('--list', 'List available contracts/functions (after filters) and exit')
         .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
         .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)');
+
+    program
+        .command('link')
+        .description('Link library addresses into echidna/medusa configs via crytic-compile')
+        .option('--echidna-config <path>', 'Path to echidna yaml (defaults based on --name)')
+        .option('--medusa-config <path>', 'Path to medusa json (defaults based on --name)')
+        .option('--name <suite>', 'Suite name to pick config defaults (echidna-<name>.yaml / medusa-<name>.json)')
         .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
-        .parse(process.argv);
+        .action(async opts => {
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
 
-    const opts = program.opts();
-    const workspaceRoot = process.cwd();
+            const suiteRaw = opts.name ? String(opts.name).trim() : '';
+            const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+            const suffix = suiteSnake ? `-${suiteSnake}` : '';
 
-    const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
-    const foundryRoot = path.dirname(foundryConfig);
+            const echidnaDefault = `echidna${suffix}.yaml`;
+            const medusaDefault = `medusa${suffix}.json`;
 
-    const includeFilter = parseFilter(opts.include);
-    const excludeFilter = parseFilter(opts.exclude);
-    const adminFilter = parseFilter(opts.admin);
-    const mockSet = opts.mock
-        ? new Set(String(opts.mock).split(',').map((s: string) => s.trim()).filter(Boolean))
-        : undefined;
-    const dynamicDeploySet = opts.dynamicDeploy
-        ? new Set(String(opts.dynamicDeploy).split(',').map((s: string) => s.trim()).filter(Boolean))
-        : undefined;
+            const echidnaConfigOpt = opts.echidnaConfig || echidnaDefault;
+            const medusaConfigOpt = opts.medusaConfig || medusaDefault;
 
-    const suiteRaw = opts.name ? String(opts.name).trim() : '';
-    const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
-    const suitePascal = suiteRaw ? pascal(suiteRaw) : '';
-    const suiteFolderName = suiteSnake ? `recon-${suiteSnake}` : 'recon';
+            const echidnaConfigPath = path.isAbsolute(echidnaConfigOpt)
+                ? echidnaConfigOpt
+                : path.join(foundryRoot, echidnaConfigOpt);
 
-    const baseOut = opts.output ? String(opts.output) : await getTestFolder(foundryRoot);
-    const baseOutPath = path.isAbsolute(baseOut) ? baseOut : path.join(foundryRoot, baseOut);
-    const suiteDir = path.join(baseOutPath, suiteFolderName);
+            const medusaConfigPath = path.isAbsolute(medusaConfigOpt)
+                ? medusaConfigOpt
+                : path.join(foundryRoot, medusaConfigOpt);
 
-    const reconDefaultName = suiteSnake ? `recon-${suiteSnake}.json` : 'recon.json';
-    const reconPath = opts.recon
-        ? (path.isAbsolute(opts.recon) ? opts.recon : path.join(workspaceRoot, opts.recon))
-        : (await fileExists(path.join(foundryRoot, reconDefaultName))
-            ? path.join(foundryRoot, reconDefaultName)
-            : path.join(foundryRoot, '.recon', reconDefaultName));
+            await runLink(foundryRoot, echidnaConfigPath, medusaConfigPath);
+        });
 
-    const generator = new ReconGenerator(foundryRoot, {
-        suiteDir,
-        reconConfigPath: reconPath,
-        foundryConfigPath: foundryConfig,
-        include: includeFilter,
-        exclude: excludeFilter,
-        admin: adminFilter ? adminFilter.functions : undefined,
-        debug: !!opts.debug,
-        force: !!opts.force,
-        forceBuild: !!opts.forceBuild,
-        mocks: mockSet,
-        dynamicDeploy: dynamicDeploySet,
-        suiteNameSnake: suiteSnake,
-        suiteNamePascal: suitePascal,
-    });
+    program
+        .action(async opts => {
+            const workspaceRoot = process.cwd();
 
-    if (opts.list) {
-        await generator.listAvailable();
-        return;
-    }
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
 
-    await generator.run();
+            const includeFilter = parseFilter(opts.include);
+            const excludeFilter = parseFilter(opts.exclude);
+            const adminFilter = parseFilter(opts.admin);
+            const mockSet = opts.mock
+                ? new Set(String(opts.mock).split(',').map((s: string) => s.trim()).filter(Boolean))
+                : undefined;
+            if (includeFilter && mockSet && mockSet.size > 0) {
+                for (const m of mockSet) {
+                    includeFilter.contractOnly.add(`${m}Mock`);
+                }
+            }
+            const dynamicDeploySet = opts.dynamicDeploy
+                ? new Set(String(opts.dynamicDeploy).split(',').map((s: string) => s.trim()).filter(Boolean))
+                : undefined;
+
+            const suiteRaw = opts.name ? String(opts.name).trim() : '';
+            const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+            const suitePascal = suiteRaw ? pascal(suiteRaw) : '';
+            const suiteFolderName = suiteSnake ? `recon-${suiteSnake}` : 'recon';
+
+            const baseOut = opts.output ? String(opts.output) : await getTestFolder(foundryRoot);
+            const baseOutPath = path.isAbsolute(baseOut) ? baseOut : path.join(foundryRoot, baseOut);
+            const suiteDir = path.join(baseOutPath, suiteFolderName);
+
+            const reconDefaultName = suiteSnake ? `recon-${suiteSnake}.json` : 'recon.json';
+            const reconPath = opts.recon
+                ? (path.isAbsolute(opts.recon) ? opts.recon : path.join(workspaceRoot, opts.recon))
+                : (await fileExists(path.join(foundryRoot, reconDefaultName))
+                    ? path.join(foundryRoot, reconDefaultName)
+                    : path.join(foundryRoot, '.recon', reconDefaultName));
+
+            const generator = new ReconGenerator(foundryRoot, {
+                suiteDir,
+                reconConfigPath: reconPath,
+                foundryConfigPath: foundryConfig,
+                include: includeFilter,
+                exclude: excludeFilter,
+                admin: adminFilter ? adminFilter.functions : undefined,
+                debug: !!opts.debug,
+                force: !!opts.force,
+                forceBuild: !!opts.forceBuild,
+                mocks: mockSet,
+                dynamicDeploy: dynamicDeploySet,
+                suiteNameSnake: suiteSnake,
+                suiteNamePascal: suitePascal,
+            });
+
+            if (opts.list) {
+                await generator.listAvailable();
+                return;
+            }
+
+            await generator.run();
+        });
+
+    await program.parseAsync(process.argv);
 }
 
 main().catch(err => {

@@ -220,7 +220,13 @@ export class ReconGenerator {
                                 const isGeneratedMock = this.generatedMocks.has(String(contractName));
                                 const contractKind = await this.getContractKind(sourcePath, String(contractName));
 
-                                if (contractKind === 'interface' || contractKind === 'library') {
+                                // Check if contract is explicitly included or mocked - if so, don't filter by kind
+                                const isExplicitlyIncluded = this.options.include &&
+                                    (this.options.include.contractOnly.has(String(contractName)) ||
+                                     this.options.include.functions.has(String(contractName)));
+                                const isExplicitlyMocked = this.options.mocks?.has(String(contractName));
+
+                                if ((contractKind === 'interface' || contractKind === 'library') && !isExplicitlyIncluded && !isExplicitlyMocked) {
                                     this.logDebug('Skipping non-contract artifact', { contractName, sourcePath, contractKind });
                                     continue;
                                 }
@@ -402,7 +408,10 @@ export class ReconGenerator {
         if (!tempSrc) {
             return;
         }
-        const mocksDir = path.join(this.options.suiteDir, 'mocks');
+        const suiteDirAbs = path.isAbsolute(this.options.suiteDir)
+            ? this.options.suiteDir
+            : path.join(this.foundryRoot, this.options.suiteDir);
+        const mocksDir = path.join(suiteDirAbs, 'mocks');
         await fs.mkdir(mocksDir, { recursive: true });
         const tempFiles = await fs.readdir(tempSrc);
         for (const f of tempFiles) {
