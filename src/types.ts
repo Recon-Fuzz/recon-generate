@@ -1,3 +1,5 @@
+import { ASTNode } from "solc-typed-ast";
+
 export enum Actor {
     ACTOR = 'actor',
     ADMIN = 'admin'
@@ -49,3 +51,15 @@ export interface FunctionDefinitionParams {
     mode: Mode;
     separated?: boolean;
 }
+
+export enum CallType {
+  Internal = 'internal',
+  HighLevel = 'high-level',
+  LowLevel = 'low-level',
+}
+
+export type RecordItem = {
+  ast: ASTNode;
+  children: RecordItem[];
+  callType?: CallType;
+};

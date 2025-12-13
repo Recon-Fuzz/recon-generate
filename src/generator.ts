@@ -4,8 +4,10 @@ import * as path from 'path';
 import AbiToMock from 'abi-to-mock';
 import parser from '@solidity-parser/parser';
 import { TemplateManager } from './templateManager';
+import { buildCoverageMap } from './processor';
 import { Actor, ContractMetadata, Mode } from './types';
 import { fileExists, getEnvPath } from './utils';
+import { ASTReader, SourceUnit } from 'solc-typed-ast';
 
 export type FilterSpec = {
     contractOnly: Set<string>; // contracts excluded/included entirely
@@ -26,6 +28,7 @@ export interface GeneratorOptions {
     dynamicDeploy?: Set<string>;
     suiteNameSnake: string;
     suiteNamePascal: string;
+    coverage?: boolean;
 }
 
 export class ReconGenerator {
@@ -33,7 +36,7 @@ export class ReconGenerator {
     private allowedMockNames: Set<string> = new Set();
     private contractKindCache: Map<string, Map<string, 'contract' | 'interface' | 'library' | 'unknown'>> = new Map();
 
-    constructor(private foundryRoot: string, private options: GeneratorOptions) {}
+    constructor(private foundryRoot: string, private options: GeneratorOptions) { }
 
     private logDebug(message: string, obj?: any) {
         if (!this.options.debug) return;
@@ -223,7 +226,7 @@ export class ReconGenerator {
                                 // Check if contract is explicitly included or mocked - if so, don't filter by kind
                                 const isExplicitlyIncluded = this.options.include &&
                                     (this.options.include.contractOnly.has(String(contractName)) ||
-                                     this.options.include.functions.has(String(contractName)));
+                                        this.options.include.functions.has(String(contractName)));
                                 const isExplicitlyMocked = this.options.mocks?.has(String(contractName));
 
                                 if ((contractKind === 'interface' || contractKind === 'library') && !isExplicitlyIncluded && !isExplicitlyMocked) {
@@ -518,6 +521,81 @@ export class ReconGenerator {
             await this.ensureBuild(); // first build to get ABIs
         }
 
+        let sourceUnits: SourceUnit[] = [];
+        const reader = new ASTReader();
+        try {
+            const buildInfoDir = path.join(this.outDir(), 'build-info');
+            this.logDebug('Scanning build-info directory', { buildInfoDir });
+            const allFiles = await fs.readdir(buildInfoDir);
+            const jsonFiles = allFiles.filter(f => f.endsWith('.json'));
+            const filesWithStats = await Promise.all(
+                jsonFiles.map(async f => ({
+                    name: f,
+                    path: path.join(buildInfoDir, f),
+                    mtime: (await fs.stat(path.join(buildInfoDir, f))).mtime
+                }))
+            );
+            const files = filesWithStats.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+
+            if (files.length === 0) {
+                console.warn('❌ No build-info JSON files found');
+            }
+
+            const latestFile = files[0]?.path;
+            if (latestFile) {
+                const fileContent = await fs.readFile(latestFile, 'utf-8');
+                const buildInfo = JSON.parse(fileContent);
+
+                const buildOutput = buildInfo.output ?? buildInfo;
+                if (buildOutput) {
+                    const filteredAstData: any = { ...buildOutput };
+                    if (filteredAstData.sources) {
+                        const validSources: any = {};
+
+                        // Paths to skip - test and script directories
+                        const skipPatterns = [
+                            'test/',
+                            'tests/',
+                            'script/',
+                            'scripts/',
+                            'contracts/test/',
+                            'contracts/script/',
+                            'contracts/scripts/',
+                            'forge-std/'
+                        ];
+
+                        for (const [key, content] of Object.entries(filteredAstData.sources as any)) {
+                            // Skip test and script files
+                            const shouldSkip = skipPatterns.some(pattern => key.includes(pattern));
+                            if (shouldSkip) {
+                                this.logDebug('Skipping source (pattern match)', { key });
+                                continue;
+                            }
+
+                            const ast = (content as any).ast || (content as any).legacyAST || (content as any).AST;
+
+                            if (ast && (ast.nodeType === "SourceUnit" || ast.name === "SourceUnit")) {
+                                validSources[key] = content;
+                            } else {
+                                this.logDebug('Skipping source (no source unit)', { key });
+                            }
+                        }
+
+                        filteredAstData.sources = validSources;
+                        this.logDebug('Filtered sources for AST read', { kept: Object.keys(validSources).length, keys: Object.keys(validSources) });
+                    } else {
+                        this.logDebug('No sources present in build output');
+                    }
+
+                    try {
+                        sourceUnits = reader.read(filteredAstData);
+                    } catch (e) {
+                    }
+                }
+            }
+        } catch (e) {
+        }
+
         // Generate mocks if requested, then rebuild to pick them up
         let tempMockSrc: string | null = null;
         if (mockTargets.size > 0) {
@@ -538,12 +616,70 @@ export class ReconGenerator {
         }
 
         const contracts = await this.findSourceContracts();
-        const filteredContracts = contracts.filter(c => this.isContractAllowed(c.name));
-        if (filteredContracts.length === 0) {
-            this.logDebug('No contracts left after include/exclude filters');
+
+        if (this.options.include) {
+            const requested = new Set<string>([
+                ...this.options.include.contractOnly,
+                ...Array.from(this.options.include.functions.keys()),
+            ]);
+            const discovered = new Set(contracts.map(c => c.name));
+            const missing = Array.from(requested).filter((n) => !discovered.has(n));
+            if (missing.length > 0) {
+                console.warn('[recon-generate] Include requested contracts not found in build:', missing);
+            }
         }
 
+        const filteredContracts: typeof contracts = [];
+        const skippedContracts: { name: string; reason: string }[] = [];
+        for (const c of contracts) {
+            if (this.isContractAllowed(c.name)) {
+                filteredContracts.push(c);
+            } else {
+                skippedContracts.push({ name: c.name, reason: 'filtered by include/exclude/mocks' });
+            }
+        }
+
+        this.logDebug('Contracts after filters', { count: filteredContracts.length });
+
         const reconConfig = await this.loadReconConfig(filteredContracts);
+
+        if (this.options.coverage) {
+            if (!sourceUnits || sourceUnits.length === 0) {
+                console.warn('Coverage requested but no source units were available; skipping coverage file.');
+            } else {
+                const contractFunctions = new Map<string, Set<string>>();
+                for (const contract of filteredContracts) {
+                    const cfg = reconConfig[contract.jsonPath];
+                    if (!cfg || cfg.enabled === false) {
+                        continue;
+                    }
+                    const fnSet = new Set<string>();
+                    for (const fn of cfg.functions ?? []) {
+                        if (fn?.signature) {
+                            fnSet.add(String(fn.signature));
+                        }
+                    }
+                    if (fnSet.size > 0) {
+                        this.logDebug('Coverage: adding contract functions', { contract: contract.name, count: fnSet.size });
+                        contractFunctions.set(contract.name, fnSet);
+                    }
+                }
+
+                if (contractFunctions.size > 0) {
+                    const coverage = await buildCoverageMap(
+                        sourceUnits,
+                        this.foundryRoot,
+                        contractFunctions
+                    );
+                    const coverageName = this.options.suiteNameSnake
+                        ? `recon-${this.options.suiteNameSnake}-coverage.json`
+                        : 'recon-coverage.json';
+                    const coveragePath = path.join(this.foundryRoot, coverageName);
+                    await fs.writeFile(coveragePath, JSON.stringify(coverage, null, 2));
+                    this.logDebug('Wrote coverage file', { coveragePath, files: Object.keys(coverage).length });
+                }
+            }
+        }
 
         const tm = new TemplateManager(
             this.foundryRoot,
@@ -577,17 +713,6 @@ export class ReconGenerator {
             if (fns.length > 0) {
                 filtered.push({ name: contract.name, path: contract.path, functions: fns });
             }
-        }
-
-        console.log('Available contracts and functions (after filters):');
-        for (const c of filtered) {
-            console.log(`- ${c.name} :: ${c.path}`);
-            for (const fn of c.functions) {
-                console.log(`    • ${fn}`);
-            }
-        }
-        if (filtered.length === 0) {
-            console.log('No contracts/functions match the current include/exclude filters.');
         }
     }
 }
