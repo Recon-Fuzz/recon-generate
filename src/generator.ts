@@ -713,6 +713,17 @@ export class ReconGenerator {
             if (fns.length > 0) {
                 filtered.push({ name: contract.name, path: contract.path, functions: fns });
             }
+
+            console.log('Available contracts and functions (after filters):');
+            for (const c of filtered) {
+                console.log(`- ${c.name} :: ${c.path}`);
+                for (const fn of c.functions) {
+                    console.log(`    • ${fn}`);
+                }
+            }
+            if (filtered.length === 0) {
+                console.log('No contracts/functions match the current include/exclude filters.');
+            }
         }
     }
 }
