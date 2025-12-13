@@ -2,7 +2,7 @@
 import { Command } from 'commander';
 import * as path from 'path';
 import { snake, pascal } from 'case';
-import { ReconGenerator, FilterSpec } from './generator';
+import { ReconGenerator } from './generator';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
 import { runLink } from './link';
 
@@ -88,6 +88,7 @@ async function main() {
         .option('--mock <names>', 'Comma-separated contract names to generate mocks for')
         .option('--dynamic-deploy <names>', 'Comma-separated contract names to enable dynamic deploy lists')
         .option('--debug', 'Print debug info about filters and selection')
+        .option('--coverage', 'Write coverage information to recon-coverage.json (or recon-<name>-coverage.json)')
         .option('--list', 'List available contracts/functions (after filters) and exit')
         .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
         .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
@@ -178,6 +179,7 @@ async function main() {
                 dynamicDeploy: dynamicDeploySet,
                 suiteNameSnake: suiteSnake,
                 suiteNamePascal: suitePascal,
+                coverage: !!opts.coverage,
             });
 
             if (opts.list) {
