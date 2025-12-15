@@ -32,6 +32,7 @@ Key options:
 - `--admin "A:{fnSig,fnSig}"` — mark listed functions as admin (`asAdmin`).
 - `--mock "A,B"` — generate mocks for the listed contracts (compiled ABIs required); mocks go under `recon[-name]/mocks` and are added to targets.
 - `--dynamic-deploy "Foo,Bar"` — keep dynamic lists for the listed contracts: deploys one instance, tracks addresses in an array, exposes `_getRandom<Contract>` and `switch<Contract>(entropy)` helpers to rotate among deployed instances.
+- `--coverage` — emit `recon[-name]-coverage.json` with source line ranges for included contract functions.
 - `--name <suite>` — name the suite; affects folder (`recon-<name>`), config filenames (`echidna-<name>.yaml`, `medusa-<name>.json`, `halmos-<name>.toml`), and Crytic tester/runner names.
 - `--force` — replace existing generated suite output under `--output` (does **not** rebuild `.recon/out`).
 - `--force-build` — delete `.recon/out` to force a fresh compile before generation.
@@ -67,6 +68,19 @@ recon-generate --mock "Morpho,Other" --force
 
 # Enable dynamic deploy helpers for Foo and Bar
 recon-generate --dynamic-deploy "Foo,Bar" --force
+
+# Link subcommand
+
+After generating a suite you can update Echidna and Medusa configs with detected Foundry libraries:
+
+```bash
+recon-generate link
+```
+
+This runs `crytic-compile` with `--foundry-compile-all` to find linked libraries and rewrites:
+
+- Echidna YAML `cryticArgs` and `deployContracts` with deterministic placeholder addresses
+- Medusa `compilation.platformConfig.args` to include `--compile-libraries`
 ```
 
 ### Behavior
