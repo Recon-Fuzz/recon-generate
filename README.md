@@ -69,6 +69,9 @@ recon-generate --mock "Morpho,Other" --force
 # Enable dynamic deploy helpers for Foo and Bar
 recon-generate --dynamic-deploy "Foo,Bar" --force
 
+# Generate coverage JSON from a Crytic tester (no scaffolding)
+recon-generate coverage --crytic-name CryticTester --name foo
+
 # Link subcommand
 
 After generating a suite you can update Echidna and Medusa configs with detected Foundry libraries:

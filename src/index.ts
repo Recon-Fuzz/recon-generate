@@ -3,6 +3,7 @@ import { Command } from 'commander';
 import * as path from 'path';
 import { snake, pascal } from 'case';
 import { ReconGenerator } from './generator';
+import { runCoverage } from './coverage';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
 import { runLink } from './link';
 
@@ -93,6 +94,23 @@ async function main() {
         .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
         .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
         .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)');
+
+    program
+        .command('coverage')
+        .description('Generate recon-coverage.json from a Crytic tester contract without scaffolding tests')
+        .option('--crytic-name <name>', 'Name of the Crytic tester contract to compile', 'CryticTester')
+        .option('--name <suite>', 'Suite name; affects coverage filename (recon-<name>-coverage.json)')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async opts => {
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const suiteRaw = opts.name ? String(opts.name).trim() : '';
+            const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+
+            await runCoverage(foundryRoot, foundryConfig, opts.cryticName || 'CryticTester', suiteSnake);
+        });
 
     program
         .command('link')

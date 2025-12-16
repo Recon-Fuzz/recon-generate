@@ -143,6 +143,20 @@ export const processContract = (
   return result;
 };
 
+const skipPatterns = [
+    'test/',
+    'tests/',
+    'script/',
+    'scripts/',
+    'contracts/test/',
+    'contracts/script/',
+    'contracts/scripts/',
+    'lib/forge-std/',
+    'lib/chimera/',
+    'lib/setup-helpers/',
+];
+
+
 export async function buildCoverageMap(
   asts: $.SourceUnit[],
   foundryRoot: string,
@@ -152,6 +166,10 @@ export async function buildCoverageMap(
   const fileCache = new Map<string, string>();
   let nodesVisited = 0;
   let nodesAdded = 0;
+
+  const shouldSkipPath = (relPath: string): boolean => {
+    return skipPatterns.some((p) => relPath.includes(p));
+  };
 
   const addNodeRange = async (node: $.ASTNode) => {
     nodesVisited++;
@@ -227,6 +245,9 @@ export async function buildCoverageMap(
 
   const normalized: Record<string, string[]> = {};
   for (const [relPath, ranges] of coverage.entries()) {
+    if (shouldSkipPath(relPath)) {
+      continue; // skip test/script/lib files at the final emission step only
+    }
     const sorted = Array.from(ranges).sort((a, b) => {
       const start = (val: string) => parseInt(val.split('-')[0], 10);
       return start(a) - start(b);
