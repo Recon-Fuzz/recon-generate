@@ -267,13 +267,32 @@ export function getDefinitions(
     kind: string,
     inclusion = true
 ): ASTNode[] {
-    let defs: ASTNode[] = inclusion ? (contract[kind as keyof ContractDefinition] as ASTNode[]) : [];
-    for (const child of contract.vLinearizedBaseContracts.filter((x) => x !== contract)) {
-        defs = getDefinitions(child, kind).concat(
-            defs.filter((x: ASTNode) => !getDefinitions(child, kind).includes(x))
-        );
-    }
-    return defs;
+    const visited = new Set<ContractDefinition>();
+
+    const gather = (c: ContractDefinition): ASTNode[] => {
+        if (visited.has(c)) {
+            return [];
+        }
+        visited.add(c);
+
+        const own = inclusion ? ((c as any)[kind] as ASTNode[] | undefined) : [];
+        const defs: ASTNode[] = [...(own || [])];
+
+        for (const base of c.vLinearizedBaseContracts) {
+            if (base === c) {
+                continue;
+            }
+            for (const def of gather(base)) {
+                if (!defs.includes(def)) {
+                    defs.push(def);
+                }
+            }
+        }
+
+        return defs;
+    };
+
+    return gather(contract);
 }
 
 export function toSource(node: ASTNode, version?: string) {
