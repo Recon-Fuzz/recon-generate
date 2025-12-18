@@ -1,4 +1,4 @@
-import { ASTNode } from "solc-typed-ast";
+import { ASTNode, Expression, FunctionCall, FunctionDefinition, ModifierDefinition, ModifierInvocation, SourceUnit, Statement } from "solc-typed-ast";
 
 export enum Actor {
     ACTOR = 'actor',
@@ -63,3 +63,14 @@ export type RecordItem = {
   children: RecordItem[];
   callType?: CallType;
 };
+
+export type CallTree = {
+    nodeId: number;
+    definition: FunctionDefinition | ModifierDefinition;
+    fnCall?: FunctionCall | ModifierInvocation;
+    callArgs: Expression[];
+    callContext?: Statement;
+    children: CallTree[];
+    isRecursive?: boolean;
+    recursiveTargetNodeId?: number;
+}

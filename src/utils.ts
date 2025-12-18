@@ -15,6 +15,8 @@ import {
     MemberAccess,
     PrettyFormatter,
     VariableDeclaration,
+    EventDefinition,
+    ErrorDefinition,
 } from 'solc-typed-ast';
 import sLoc from 'src-location';
 import { CallType } from './types';
@@ -341,3 +343,91 @@ export const signatureEquals = (a: FunctionDefinition, b: FunctionDefinition) =>
     if (a.visibility !== b.visibility) return false;
     return a.stateMutability === b.stateMutability;
 };
+
+export function getSignature(definition: FunctionDefinition | EventDefinition | ErrorDefinition): string {
+    let name;
+    if (definition instanceof FunctionDefinition) {
+        if (definition.kind === FunctionKind.Constructor) {
+            name = 'constructor';
+        } else if (definition.kind === FunctionKind.Fallback) {
+            name = 'fallback';
+        } else if (definition.kind === FunctionKind.Receive) {
+            name = 'receive';
+        } else {
+            name = definition.name;
+        }
+    } else {
+        name = definition.name;
+    }
+
+    const paramTypes = definition.vParameters.vParameters.map(param => param.typeString).join(',');
+    return `${name}(${paramTypes})`;
+} 
+
+export function getEnclosingContract(node: ASTNode): ContractDefinition | undefined {
+    let cur: ASTNode | undefined = node;
+    while (cur) {
+        if (cur instanceof FunctionDefinition && cur.vScope instanceof ContractDefinition) {
+            return cur.vScope as ContractDefinition;
+        }
+        cur = cur.parent;
+    }
+    return undefined;
+}
+
+export function resolveOverride(root: ContractDefinition, signature: string): FunctionDefinition | undefined {
+    for (const ctr of forwardLinearization(root)) {
+        const match = ctr.vFunctions.find(fn => getSignature(fn) === signature);
+        if (match) return match;
+    }
+    return undefined;
+}
+
+
+export function idToContract(root: ContractDefinition, id: number): ContractDefinition | undefined {
+    try {
+        return root.requiredContext.locate(id) as ContractDefinition;
+    } catch {
+        return undefined;
+    }
+}
+
+// Build forward (source-order) linearized list: root, then direct bases left->right, then their bases recursively without duplicates.
+export function forwardLinearization(root: ContractDefinition): ContractDefinition[] {
+    // Solidity compiler provides the C3 linearized order in `linearizedBaseContracts`.
+    // We rely on that order directly; it already starts with `root` and follows the
+    // resolution order used for `super`.
+    const ids = root.linearizedBaseContracts;
+    const contracts: ContractDefinition[] = [];
+    for (const id of ids) {
+        const ctr = idToContract(root, id);
+        if (ctr) contracts.push(ctr);
+    }
+    return contracts;
+} 
+
+/**
+ * Resolve the `super` call according to Solidity's C3 linearisation of the root
+ * contract. `current` is the contract whose code contains the `super` call.
+ */
+export function resolveSuper(
+    root: ContractDefinition,
+    current: ContractDefinition,
+    signature: string
+): FunctionDefinition | undefined {
+    // Linearised list of contract IDs for `root` (e.g. [D, B, C, A])
+    const linearContracts = forwardLinearization(root);
+
+    // Find index of the current contract
+    const idx = linearContracts.findIndex(c => c.id === current.id);
+    if (idx === -1) return undefined;
+
+    // Search forward for first contract implementing the function
+    for (let i = idx + 1; i < linearContracts.length; i++) {
+        const cand = linearContracts[i].vFunctions.find(
+            fn => getSignature(fn) === signature
+        );
+        if (cand) return cand;
+    }
+    return undefined;
+}
