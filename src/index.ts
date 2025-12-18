@@ -4,6 +4,7 @@ import * as path from 'path';
 import { snake, pascal } from 'case';
 import { ReconGenerator } from './generator';
 import { runCoverage } from './coverage';
+import { runPaths } from './pathsGenerator';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
 import { runLink } from './link';
 
@@ -101,15 +102,34 @@ async function main() {
         .option('--crytic-name <name>', 'Name of the Crytic tester contract to compile', 'CryticTester')
         .option('--name <suite>', 'Suite name; affects coverage filename (recon-<name>-coverage.json)')
         .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
-        .action(async opts => {
+        .action(async (opts, cmd) => {
             const workspaceRoot = process.cwd();
             const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
             const foundryRoot = path.dirname(foundryConfig);
 
-            const suiteRaw = opts.name ? String(opts.name).trim() : '';
+            const parentOpts = cmd.parent?.opts() || {};
+            const suiteRaw = opts.name || parentOpts.name ? String(opts.name || parentOpts.name).trim() : '';
             const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
 
             await runCoverage(foundryRoot, foundryConfig, opts.cryticName || 'CryticTester', suiteSnake);
+        });
+
+    program
+        .command('paths')
+        .description('Generate recon-paths.json from a Crytic tester contract without scaffolding tests')
+        .option('--crytic-name <name>', 'Name of the Crytic tester contract to compile', 'CryticTester')
+        .option('--name <suite>', 'Suite name; affects paths filename (recon-<name>-paths.json)')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async (opts, cmd) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const parentOpts = cmd.parent?.opts() || {};
+            const suiteRaw = opts.name || parentOpts.name ? String(opts.name || parentOpts.name).trim() : '';
+            const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+
+            await runPaths(foundryRoot, opts.cryticName || 'CryticTester', suiteSnake);
         });
 
     program
@@ -119,12 +139,13 @@ async function main() {
         .option('--medusa-config <path>', 'Path to medusa json (defaults based on --name)')
         .option('--name <suite>', 'Suite name to pick config defaults (echidna-<name>.yaml / medusa-<name>.json)')
         .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
-        .action(async opts => {
+        .action(async (opts, cmd) => {
             const workspaceRoot = process.cwd();
             const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
             const foundryRoot = path.dirname(foundryConfig);
 
-            const suiteRaw = opts.name ? String(opts.name).trim() : '';
+            const parentOpts = cmd.parent?.opts() || {};
+            const suiteRaw = opts.name || parentOpts.name ? String(opts.name || parentOpts.name).trim() : '';
             const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
             const suffix = suiteSnake ? `-${suiteSnake}` : '';
 
