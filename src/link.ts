@@ -8,9 +8,15 @@ const generateHexAddress = (index: number): string => {
     return `0xf${(index + 1).toString().padStart(2, '0')}`;
 };
 
-const parseLibrariesFromOutput = (output: string): string[] => {
+const parseLibrariesFromOutput = (output: string, verbose: boolean = false): string[] => {
+    if (verbose) {
+        console.log(`[VERBOSE] Parsing libraries from output (${output.length} chars)`);
+    }
     const usesPattern = /^\s+uses: \[(.*?)\]/gm;
     const matches = [...stripAnsiCodes(output).matchAll(usesPattern)];
+    if (verbose) {
+        console.log(`[VERBOSE] Found ${matches.length} 'uses:' patterns`);
+    }
     const allLibraries: string[] = [];
     for (const match of matches) {
         if (match[1]) {
@@ -18,6 +24,9 @@ const parseLibrariesFromOutput = (output: string): string[] => {
                 .split(',')
                 .map(lib => lib.trim().replace(/["'\s]/g, ''))
                 .filter(lib => lib.length > 0);
+            if (verbose) {
+                console.log(`[VERBOSE] Parsed libraries from match: ${libs.join(', ')}`);
+            }
             for (const lib of libs) {
                 if (!allLibraries.includes(lib)) {
                     allLibraries.push(lib);
@@ -28,11 +37,21 @@ const parseLibrariesFromOutput = (output: string): string[] => {
     return allLibraries;
 };
 
-const runCryticCompile = (cwd: string): Promise<string> => {
+const runCryticCompile = (cwd: string, verbose: boolean = false): Promise<string> => {
     return new Promise((resolve, reject) => {
-        exec('crytic-compile . --foundry-compile-all --print-libraries', { cwd, env: { ...process.env, PATH: getEnvPath() } }, (error, stdout, stderr) => {
+        const cmd = 'crytic-compile . --foundry-compile-all --print-libraries';
+        if (verbose) {
+            console.log(`[VERBOSE] Running command: ${cmd}`);
+            console.log(`[VERBOSE] Working directory: ${cwd}`);
+        }
+        exec(cmd, { cwd, env: { ...process.env, PATH: getEnvPath() } }, (error, stdout, stderr) => {
+            if (verbose) {
+                console.log(`[VERBOSE] stdout:\n${stdout}`);
+                console.log(`[VERBOSE] stderr:\n${stderr}`);
+            }
             if (error) {
-                reject(new Error(stderr || error.message));
+                const errorMsg = `crytic-compile failed with exit code ${error.code}\nstderr: ${stderr}\nstdout: ${stdout}\nerror: ${error.message}`;
+                reject(new Error(errorMsg));
                 return;
             }
             resolve(stdout || '');
@@ -61,14 +80,23 @@ const formatEchidnaYaml = (config: any, libraries: string[]): string => {
     return out;
 };
 
-const updateEchidnaConfig = async (configPath: string, libraries: string[]): Promise<void> => {
+const updateEchidnaConfig = async (configPath: string, libraries: string[], verbose: boolean = false): Promise<void> => {
+    if (verbose) {
+        console.log(`[VERBOSE] Reading echidna config from: ${configPath}`);
+    }
     const content = await fs.readFile(configPath, 'utf8');
     const parsed = yaml.parse(content) || {};
     const updated = formatEchidnaYaml(parsed, libraries);
+    if (verbose) {
+        console.log(`[VERBOSE] Updated echidna config:\n${updated}`);
+    }
     await fs.writeFile(configPath, updated, 'utf8');
 };
 
-const updateMedusaConfig = async (configPath: string, libraries: string[]): Promise<void> => {
+const updateMedusaConfig = async (configPath: string, libraries: string[], verbose: boolean = false): Promise<void> => {
+    if (verbose) {
+        console.log(`[VERBOSE] Reading medusa config from: ${configPath}`);
+    }
     const content = await fs.readFile(configPath, 'utf8');
     const parsed = JSON.parse(content);
     if (!parsed.compilation) parsed.compilation = {};
@@ -81,27 +109,53 @@ const updateMedusaConfig = async (configPath: string, libraries: string[]): Prom
         delete parsed.compilation.platformConfig.args;
     }
 
+    if (verbose) {
+        console.log(`[VERBOSE] Updated medusa config:\n${JSON.stringify(parsed, null, 2)}`);
+    }
     await fs.writeFile(configPath, JSON.stringify(parsed, null, 2), 'utf8');
 };
 
-export async function runLink(foundryRoot: string, echidnaConfigPath: string, medusaConfigPath: string): Promise<void> {
-    const output = await runCryticCompile(foundryRoot);
-    const libraries = parseLibrariesFromOutput(output);
+export async function runLink(foundryRoot: string, echidnaConfigPath: string, medusaConfigPath: string, verbose: boolean = false): Promise<void> {
+    if (verbose) {
+        console.log(`[VERBOSE] Starting runLink`);
+        console.log(`[VERBOSE] Foundry root: ${foundryRoot}`);
+        console.log(`[VERBOSE] Echidna config path: ${echidnaConfigPath}`);
+        console.log(`[VERBOSE] Medusa config path: ${medusaConfigPath}`);
+    }
+
+    let output: string;
+    try {
+        output = await runCryticCompile(foundryRoot, verbose);
+    } catch (e) {
+        throw new Error(`crytic-compile execution failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+
+    const libraries = parseLibrariesFromOutput(output, verbose);
     console.log('Detected libraries:', libraries.length ? libraries.join(', ') : '(none)');
 
     try {
         await fs.access(echidnaConfigPath);
-        await updateEchidnaConfig(echidnaConfigPath, libraries);
+        if (verbose) {
+            console.log(`[VERBOSE] Echidna config exists, updating...`);
+        }
+        await updateEchidnaConfig(echidnaConfigPath, libraries, verbose);
         console.log(`Updated echidna config at ${echidnaConfigPath}`);
     } catch (e) {
-        throw new Error(`Failed to update echidna config: ${e}`);
+        throw new Error(`Failed to update echidna config: ${e instanceof Error ? e.message : String(e)}`);
     }
 
     try {
         await fs.access(medusaConfigPath);
-        await updateMedusaConfig(medusaConfigPath, libraries);
+        if (verbose) {
+            console.log(`[VERBOSE] Medusa config exists, updating...`);
+        }
+        await updateMedusaConfig(medusaConfigPath, libraries, verbose);
         console.log(`Updated medusa config at ${medusaConfigPath}`);
     } catch (e) {
-        throw new Error(`Failed to update medusa config: ${e}`);
+        throw new Error(`Failed to update medusa config: ${e instanceof Error ? e.message : String(e)}`);
+    }
+
+    if (verbose) {
+        console.log(`[VERBOSE] runLink completed successfully`);
     }
 }
