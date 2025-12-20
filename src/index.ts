@@ -139,6 +139,7 @@ async function main() {
         .option('--medusa-config <path>', 'Path to medusa json (defaults based on --name)')
         .option('--name <suite>', 'Suite name to pick config defaults (echidna-<name>.yaml / medusa-<name>.json)')
         .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('--verbose', 'Enable verbose output for debugging')
         .action(async (opts, cmd) => {
             const workspaceRoot = process.cwd();
             const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
@@ -163,7 +164,7 @@ async function main() {
                 ? medusaConfigOpt
                 : path.join(foundryRoot, medusaConfigOpt);
 
-            await runLink(foundryRoot, echidnaConfigPath, medusaConfigPath);
+            await runLink(foundryRoot, echidnaConfigPath, medusaConfigPath, !!opts.verbose);
         });
 
     program
