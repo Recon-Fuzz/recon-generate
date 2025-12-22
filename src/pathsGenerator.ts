@@ -36,6 +36,11 @@ import { buildCallTree, CallTreeBuilderContext } from './analyzer/call-tree-buil
 import { CallTree } from './types';
 import { toSource, getDefinitions, highLevelCall, getEnvPath } from './utils';
 
+export interface RunPathsOptions {
+    dryRun?: boolean;
+    maxPaths?: number;
+}
+
 // ==================== Output Types ====================
 
 /** Simple output: function name -> array of path condition strings */
@@ -135,6 +140,7 @@ export const runPaths = async (
     foundryRoot: string,
     cryticName: string,
     suiteNameSnake?: string,
+    options: RunPathsOptions = {},
 ): Promise<void> => {
     const buildCmd = `forge build --contracts ${cryticName} --build-info --out .recon/out`.replace(/\s+/g, ' ').trim();
     await runCmd(buildCmd, foundryRoot);
@@ -162,6 +168,20 @@ export const runPaths = async (
     const output: PathOutput = {};
     let totalPaths = 0;
 
+    if (options.dryRun) {
+        console.log(`[dry-run] Crytic contract: ${cryticName}`);
+        console.log(`[dry-run] Target functions (${targetFunctions.length}):`);
+        for (const func of targetFunctions) {
+            const externalCall = findExternalCall(func);
+            const extLabel = externalCall ? `${externalCall.contract}.${externalCall.function}` : 'none';
+            console.log(`  - ${func.name} -> external call: ${extLabel}`);
+        }
+        console.log('[dry-run] Skipping path enumeration.');
+        return;
+    }
+
+    const maxPaths = options.maxPaths && options.maxPaths > 0 ? options.maxPaths : undefined;
+
     for (const func of targetFunctions) {
         // Find external call
         const externalCall = findExternalCall(func);
@@ -187,8 +207,8 @@ export const runPaths = async (
         // Build param mapping
         const paramMapping = buildParamMapping(func, externalCall);
 
-        // Enumerate paths
-        const enumerator = new PathEnumerator(sourceUnits, paramMapping);
+        // Enumerate paths with optional cap
+        const enumerator = new PathEnumerator(sourceUnits, paramMapping, maxPaths);
         const paths = enumerator.enumerate(callTree);
 
         if (paths.length === 0) continue;
@@ -201,12 +221,16 @@ export const runPaths = async (
 
         output[func.name] = simplified;
         totalPaths += simplified.length;
+
+        if (enumerator.wasTruncated()) {
+            console.warn(`[recon-generate] Warning: Path enumeration for ${func.name} reached the max limit${maxPaths ? ` (${maxPaths})` : ''} and was truncated.`);
+        }
     }
 
     const pathsName = suiteNameSnake ? `recon-${suiteNameSnake}-paths.json` : 'recon-paths.json';
     const pathsFilePath = path.join(foundryRoot, pathsName);
     await fs.writeFile(pathsFilePath, JSON.stringify(output, null, 2));
-    console.log(`[recon-generate] Wrote paths file to ${pathsFilePath}`);
+    console.log(`[recon-generate] Wrote paths file to ${pathsFilePath} (total paths: ${totalPaths})`);
 };
 
 // ==================== Source Helpers ====================
@@ -285,20 +309,28 @@ class PathEnumerator {
     private paramMap: Map<string, string>;
     private pathIdCounter = 0;
     private branchPoints = 0;
+    private maxPaths?: number;
+    private truncated = false;
 
-    constructor(sourceUnits: SourceUnit[], paramMap: Map<string, string>) {
+    constructor(sourceUnits: SourceUnit[], paramMap: Map<string, string>, maxPaths?: number) {
         this.sourceUnits = sourceUnits;
         this.paramMap = new Map(paramMap);
+        this.maxPaths = maxPaths;
     }
 
     enumerate(callTree: CallTree): EnumeratedPath[] {
         this.pathIdCounter = 0;
         this.branchPoints = 0;
+        this.truncated = false;
         
         const paths = this.processCallTree(callTree);
         return paths
             .filter(p => p.result === 'success')
             .map(p => ({ id: p.id, conditions: p.conditions, requires: p.requires, result: p.result! }));
+    }
+
+    wasTruncated(): boolean {
+        return this.truncated;
     }
 
     private processCallTree(node: CallTree): PathState[] {
@@ -317,8 +349,14 @@ class PathEnumerator {
         }
 
         // Process function body
+        const firstId = ++this.pathIdCounter;
+        if (this.maxPaths && firstId > this.maxPaths) {
+            this.truncated = true;
+            return [];
+        }
+
         let activePaths: PathState[] = [{
-            id: ++this.pathIdCounter,
+            id: firstId,
             conditions: [],
             requires: [],
             terminated: false
@@ -404,8 +442,13 @@ class PathEnumerator {
             for (const clause of stmt.vClauses) {
                 if (clause.errorName === '') {
                     // Success clause (try block) - external call succeeds
+                    const nextId = ++this.pathIdCounter;
+                    if (this.maxPaths && nextId > this.maxPaths) {
+                        this.truncated = true;
+                        continue;
+                    }
                     const successPath: PathState = {
-                        id: ++this.pathIdCounter,
+                        id: nextId,
                         conditions: [...path.conditions, { 
                             original: callExpr, 
                             resolved: callExpr, 
@@ -418,8 +461,13 @@ class PathEnumerator {
                     results.push(...successResults);
                 } else {
                     // Catch clause - external call fails
+                    const nextCatchId = ++this.pathIdCounter;
+                    if (this.maxPaths && nextCatchId > this.maxPaths) {
+                        this.truncated = true;
+                        continue;
+                    }
                     const catchPath: PathState = {
-                        id: ++this.pathIdCounter,
+                        id: nextCatchId,
                         conditions: [...path.conditions, { 
                             original: callExpr, 
                             resolved: callExpr, 
@@ -484,8 +532,13 @@ class PathEnumerator {
             if (path.terminated) { results.push(path); continue; }
             
             // True branch
+            const nextIdTrue = ++this.pathIdCounter;
+            if (this.maxPaths && nextIdTrue > this.maxPaths) {
+                this.truncated = true;
+                break;
+            }
             const truePath: PathState = {
-                id: ++this.pathIdCounter,
+                id: nextIdTrue,
                 conditions: [...path.conditions, { original: condOrig, resolved: condResolved, mustBeTrue: true }],
                 requires: [...path.requires],
                 terminated: false
@@ -500,8 +553,13 @@ class PathEnumerator {
             }
             
             // False branch
+            const nextIdFalse = ++this.pathIdCounter;
+            if (this.maxPaths && nextIdFalse > this.maxPaths) {
+                this.truncated = true;
+                break;
+            }
             const falsePath: PathState = {
-                id: ++this.pathIdCounter,
+                id: nextIdFalse,
                 conditions: [...path.conditions, { original: condOrig, resolved: condResolved, mustBeTrue: false }],
                 requires: [...path.requires],
                 terminated: false
@@ -554,8 +612,13 @@ class PathEnumerator {
                         if (p.terminated) { merged.push(p); continue; }
                         for (const cp of cPaths) {
                             if (cp.result === 'revert') continue;
+                            const nextId = ++this.pathIdCounter;
+                            if (this.maxPaths && nextId > this.maxPaths) {
+                                this.truncated = true;
+                                continue;
+                            }
                             merged.push({
-                                id: ++this.pathIdCounter,
+                                id: nextId,
                                 conditions: [...p.conditions, ...cp.conditions],
                                 requires: [...p.requires, ...cp.requires],
                                 terminated: false

@@ -35,6 +35,7 @@ export class ReconGenerator {
     private generatedMocks: Set<string> = new Set();
     private allowedMockNames: Set<string> = new Set();
     private contractKindCache: Map<string, Map<string, 'contract' | 'interface' | 'library' | 'unknown'>> = new Map();
+    private abstractContractCache: Map<string, Map<string, boolean>> = new Map();
 
     constructor(private foundryRoot: string, private options: GeneratorOptions) { }
 
@@ -192,6 +193,57 @@ export class ReconGenerator {
         return kind;
     }
 
+    private async isAbstractContract(sourcePath: string, contractName: string): Promise<boolean> {
+        const absPath = path.isAbsolute(sourcePath) ? sourcePath : path.join(this.foundryRoot, sourcePath);
+        let fileCache = this.abstractContractCache.get(absPath);
+        if (fileCache && fileCache.has(contractName)) {
+            return fileCache.get(contractName)!;
+        }
+
+        let content: string;
+        try {
+            content = await fs.readFile(absPath, 'utf8');
+        } catch (e) {
+            this.logDebug('Failed to read source when determining abstract contract', { sourcePath, error: String(e) });
+            return false;
+        }
+
+        let ast: any;
+        try {
+            ast = parser.parse(content, { tolerant: true });
+        } catch (e) {
+            this.logDebug('Failed to parse source when determining abstract contract', { sourcePath, error: String(e) });
+            ast = null;
+        }
+
+        fileCache = fileCache ?? new Map();
+        let isAbstract = false;
+        const children = (ast as any)?.children;
+        if (Array.isArray(children)) {
+            for (const node of children) {
+                if (node?.type === 'ContractDefinition' && node.name === contractName) {
+                    if (node.abstract === true) {
+                        isAbstract = true;
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (!isAbstract) {
+            // Fallback: text search for `abstract contract <Name>` to cover parser misses
+            const stripped = content.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+            const pattern = new RegExp(`\\babstract\\s+contract\\s+${contractName}\\b`);
+            if (pattern.test(stripped)) {
+                isAbstract = true;
+            }
+        }
+
+        fileCache.set(contractName, isAbstract);
+        this.abstractContractCache.set(absPath, fileCache);
+        return isAbstract;
+    }
+
     private async findSourceContracts(): Promise<ContractMetadata[]> {
         const contracts: ContractMetadata[] = [];
         const outDir = this.outDir();
@@ -222,12 +274,41 @@ export class ReconGenerator {
                                 const lowerName = String(contractName).toLowerCase();
                                 const isGeneratedMock = this.generatedMocks.has(String(contractName));
                                 const contractKind = await this.getContractKind(sourcePath, String(contractName));
+                                const isAbstract = await this.isAbstractContract(sourcePath, String(contractName));
+
+                                const absSourcePath = path.isAbsolute(sourcePath)
+                                    ? sourcePath
+                                    : path.join(this.foundryRoot, sourcePath);
+                                const relSourcePath = path.relative(this.foundryRoot, absSourcePath).replace(/\\/g, '/').toLowerCase();
+
+                                const skipPrefixes = [
+                                    'test/',
+                                    'tests/',
+                                    'script/',
+                                    'scripts/',
+                                    'contracts/test/',
+                                    'contracts/tests/',
+                                    'lib/',
+                                ];
 
                                 // Check if contract is explicitly included or mocked - if so, don't filter by kind
                                 const isExplicitlyIncluded = this.options.include &&
                                     (this.options.include.contractOnly.has(String(contractName)) ||
                                         this.options.include.functions.has(String(contractName)));
                                 const isExplicitlyMocked = this.options.mocks?.has(String(contractName));
+
+                                const inSkipDir = skipPrefixes.some(prefix =>
+                                    relSourcePath.startsWith(prefix)
+                                );
+                                if (!isGeneratedMock && inSkipDir && !isExplicitlyIncluded && !isExplicitlyMocked) {
+                                    this.logDebug('Skipping artifact from non-source directory', { contractName, sourcePath });
+                                    continue;
+                                }
+
+                                if (isAbstract && !isExplicitlyIncluded && !isExplicitlyMocked) {
+                                    this.logDebug('Skipping abstract contract', { contractName, sourcePath });
+                                    continue;
+                                }
 
                                 if ((contractKind === 'interface' || contractKind === 'library') && !isExplicitlyIncluded && !isExplicitlyMocked) {
                                     this.logDebug('Skipping non-contract artifact', { contractName, sourcePath, contractKind });

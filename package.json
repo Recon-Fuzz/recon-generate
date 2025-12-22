@@ -1,6 +1,6 @@
 {
   "name": "recon-generate",
-  "version": "0.0.10",
+  "version": "0.0.13",
   "description": "CLI to scaffold Recon fuzzing suite inside Foundry projects",
   "main": "dist/index.js",
   "bin": {
@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "tsc -p .",
+    "postbuild": "node scripts/copy-builtins.js",
     "prepare": "npm run build"
   },
   "license": "GPL-2.0",

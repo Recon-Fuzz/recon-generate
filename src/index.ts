@@ -3,6 +3,7 @@ import { Command } from 'commander';
 import * as path from 'path';
 import { snake, pascal } from 'case';
 import { ReconGenerator } from './generator';
+import { WakeGenerator } from './wakeGenerator';
 import { runCoverage } from './coverage';
 import { runPaths } from './pathsGenerator';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
@@ -120,6 +121,8 @@ async function main() {
         .option('--crytic-name <name>', 'Name of the Crytic tester contract to compile', 'CryticTester')
         .option('--name <suite>', 'Suite name; affects paths filename (recon-<name>-paths.json)')
         .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('--dry-run', 'Do not enumerate paths; only report which functions/external calls would be processed')
+        .option('--max-paths <n>', 'Cap path enumeration per function to avoid OOM (default: 5000)')
         .action(async (opts, cmd) => {
             const workspaceRoot = process.cwd();
             const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
@@ -129,7 +132,11 @@ async function main() {
             const suiteRaw = opts.name || parentOpts.name ? String(opts.name || parentOpts.name).trim() : '';
             const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
 
-            await runPaths(foundryRoot, opts.cryticName || 'CryticTester', suiteSnake);
+            const maxPaths = opts.maxPaths ? parseInt(String(opts.maxPaths), 10) : 5000;
+            await runPaths(foundryRoot, opts.cryticName || 'CryticTester', suiteSnake, {
+                dryRun: !!opts.dryRun,
+                maxPaths: Number.isFinite(maxPaths) && maxPaths > 0 ? maxPaths : undefined,
+            });
         });
 
     program
@@ -165,6 +172,61 @@ async function main() {
                 : path.join(foundryRoot, medusaConfigOpt);
 
             await runLink(foundryRoot, echidnaConfigPath, medusaConfigPath, !!opts.verbose);
+        });
+
+    program
+        .command('wake')
+        .description('Generate Python fuzzing suite using Wake framework')
+        .option('--include <spec>', 'Include filter: e.g. "A,B:{foo(uint256)|bar(address)},C"')
+        .option('--exclude <spec>', 'Exclude filter: e.g. "A:{foo(uint256)},D" or just "B"')
+        .option('--admin <spec>', 'Mark functions as admin: e.g. "A:{foo(uint256),bar()},B:{baz(address)}"')
+        .option('--name <suite>', 'Suite name; affects folder (tests/recon-name)')
+        .option('-o, --output <path>', 'Custom output folder for tests')
+        .option('--debug', 'Print debug info about filters and selection')
+        .option('--list', 'List available contracts/functions (after filters) and exit')
+        .option('--force', 'Replace existing generated suite output')
+        .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async (opts, cmd) => {
+            const workspaceRoot = process.cwd();
+
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const parentOpts = cmd.parent?.opts() || {};
+
+            const includeFilter = parseFilter(opts.include);
+            const excludeFilter = parseFilter(opts.exclude);
+            const adminFilter = parseFilter(opts.admin);
+
+            const suiteRaw = opts.name || parentOpts.name ? String(opts.name || parentOpts.name).trim() : '';
+            const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+            const suitePascal = suiteRaw ? pascal(suiteRaw) : '';
+            const suiteFolderName = suiteSnake ? `recon_${suiteSnake}` : 'recon';
+
+            const baseOut = opts.output ? String(opts.output) : 'tests';
+            const baseOutPath = path.isAbsolute(baseOut) ? baseOut : path.resolve(foundryRoot, baseOut);
+            const suiteDir = path.resolve(baseOutPath, suiteFolderName);
+
+            const generator = new WakeGenerator(foundryRoot, {
+                suiteDir,
+                foundryConfigPath: foundryConfig,
+                include: includeFilter,
+                exclude: excludeFilter,
+                admin: adminFilter ? adminFilter.functions : undefined,
+                debug: !!opts.debug || !!parentOpts.debug,
+                force: Boolean(opts.force || parentOpts.force),
+                forceBuild: !!opts.forceBuild || !!parentOpts.forceBuild,
+                suiteNameSnake: suiteSnake,
+                suiteNamePascal: suitePascal,
+            });
+
+            if (opts.list) {
+                await generator.listAvailable();
+                return;
+            }
+
+            await generator.run();
         });
 
     program
