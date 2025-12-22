@@ -23,11 +23,12 @@ import "{{this.path}}";
 {{/each}}
 
 abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
-    {{#each contracts}}
+{{#each contracts}}
     {{this.name}} {{camel this.name}};
-    {{#if this.isDynamic}}address[] {{camel this.name}}_s;
+    {{#if this.isDynamic}}
+    address[] {{camel this.name}}_s;
     {{/if}}
-    {{/each}}
+{{/each}}
     
     /// === Setup === ///
     /// This contains all calls to be performed in the tester constructor, both for Echidna and Foundry
