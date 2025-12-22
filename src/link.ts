@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import yaml from 'yaml';
@@ -39,22 +39,60 @@ const parseLibrariesFromOutput = (output: string, verbose: boolean = false): str
 
 const runCryticCompile = (cwd: string, verbose: boolean = false): Promise<string> => {
     return new Promise((resolve, reject) => {
-        const cmd = 'crytic-compile . --foundry-compile-all --print-libraries';
+        const cmd = 'crytic-compile';
+        const args = ['.', '--foundry-compile-all', '--print-libraries'];
         if (verbose) {
-            console.log(`[VERBOSE] Running command: ${cmd}`);
+            console.log(`[VERBOSE] Running command: ${cmd} ${args.join(' ')}`);
             console.log(`[VERBOSE] Working directory: ${cwd}`);
         }
-        exec(cmd, { cwd, env: { ...process.env, PATH: getEnvPath() } }, (error, stdout, stderr) => {
-            if (verbose) {
-                console.log(`[VERBOSE] stdout:\n${stdout}`);
-                console.log(`[VERBOSE] stderr:\n${stderr}`);
+
+        const child = spawn(cmd, args, { cwd, env: { ...process.env, PATH: getEnvPath() } });
+        const usesPattern = /^\s+uses:\s+\[(.*?)\]/;
+
+        let stdoutRemainder = '';
+        let stderrBuffer = '';
+        const relevantLines: string[] = [];
+
+        const handleStdoutChunk = (chunk: Buffer) => {
+            const text = stdoutRemainder + chunk.toString('utf8');
+            const lines = text.split(/\r?\n/);
+            stdoutRemainder = lines.pop() ?? '';
+            for (const line of lines) {
+                const sanitized = stripAnsiCodes(line);
+                if (usesPattern.test(sanitized)) {
+                    relevantLines.push(sanitized);
+                }
             }
-            if (error) {
-                const errorMsg = `crytic-compile failed with exit code ${error.code}\nstderr: ${stderr}\nstdout: ${stdout}\nerror: ${error.message}`;
+        };
+
+        child.stdout.on('data', handleStdoutChunk);
+        child.stderr.on('data', chunk => {
+            stderrBuffer += chunk.toString('utf8');
+        });
+
+        child.on('error', err => {
+            reject(new Error(`crytic-compile failed to start: ${err.message}`));
+        });
+
+        child.on('close', code => {
+            if (stdoutRemainder) {
+                const sanitized = stripAnsiCodes(stdoutRemainder);
+                if (usesPattern.test(sanitized)) {
+                    relevantLines.push(sanitized);
+                }
+            }
+
+            if (code !== 0) {
+                const truncatedStderr = stderrBuffer.slice(-4000); // avoid flooding the buffer in errors
+                const errorMsg = `crytic-compile failed with exit code ${code}\nstderr (tail): ${truncatedStderr}`;
                 reject(new Error(errorMsg));
                 return;
             }
-            resolve(stdout || '');
+
+            if (verbose) {
+                console.log(`[VERBOSE] Collected ${relevantLines.length} lines containing 'uses:'`);
+            }
+            resolve(relevantLines.join('\n'));
         });
     });
 };
