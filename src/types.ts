@@ -50,6 +50,9 @@ export interface FunctionDefinitionParams {
     actor: Actor;
     mode: Mode;
     separated?: boolean;
+    sig: string;
+    ast?: ASTNode;
+    code?: string;
 }
 
 export enum CallType {
@@ -73,4 +76,36 @@ export type CallTree = {
     children: CallTree[];
     isRecursive?: boolean;
     recursiveTargetNodeId?: number;
+}
+
+export interface ReconConfigFunction {
+    signature: string;
+    actor: Actor;
+    mode: Mode;
+};
+
+export interface ReconConfigContract {
+    enabled: boolean;
+    functions: ReconConfigFunction[];
+    separated: boolean;
+};
+
+
+export interface InputParam {
+    dependent_function_signatures: string[];
+    labels: {
+        label: string;
+        reason: string;
+    }[];
+}
+
+export interface InputVariablesConfig {
+    struct_params: Record<string, string[]>;
+    input_params: Record<string, InputParam>;
+    functions_code: Record<string, string>;
+}
+
+export interface InputParamsMap {
+    version: string;
+    contracts: Record<string, InputVariablesConfig>;
 }

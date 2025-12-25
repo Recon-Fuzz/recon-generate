@@ -4,10 +4,11 @@ import * as path from 'path';
 import AbiToMock from 'abi-to-mock';
 import parser from '@solidity-parser/parser';
 import { TemplateManager } from './templateManager';
-import { buildCoverageMap } from './processor';
-import { Actor, ContractMetadata, Mode } from './types';
+import { buildCoverageMap, collectFunctions } from './processor';
+import { Actor, ContractMetadata, Mode, ReconConfigContract, ReconConfigFunction } from './types';
 import { fileExists, getEnvPath } from './utils';
 import { ASTReader, SourceUnit } from 'solc-typed-ast';
+import { buildInputParamsMap } from './inputParams';
 
 export type FilterSpec = {
     contractOnly: Set<string>; // contracts excluded/included entirely
@@ -29,6 +30,7 @@ export interface GeneratorOptions {
     suiteNameSnake: string;
     suiteNamePascal: string;
     coverage?: boolean;
+    params?: boolean;
 }
 
 export class ReconGenerator {
@@ -535,13 +537,13 @@ export class ReconGenerator {
         return true;
     }
 
-    private async buildDefaultReconConfig(contracts: ContractMetadata[]): Promise<Record<string, any>> {
-        const config: Record<string, any> = {};
+    private async buildDefaultReconConfig(contracts: ContractMetadata[]): Promise<Record<string, ReconConfigContract>> {
+        const config: Record<string, ReconConfigContract> = {};
         for (const contract of contracts) {
             if (!this.isContractAllowed(contract.name)) {
                 continue;
             }
-            const funcs = [] as { signature: string; actor: Actor; mode: Mode }[];
+            const funcs: ReconConfigFunction[] = [];
             for (const item of contract.abi) {
                 if (item.type === 'function' && !item.stateMutability?.match(/^(view|pure)$/)) {
                     const signature = `${item.name}(${item.inputs.map((i: any) => this.paramType(i)).join(',')})`;
@@ -567,7 +569,7 @@ export class ReconGenerator {
         return config;
     }
 
-    private async loadReconConfig(contracts: ContractMetadata[]): Promise<Record<string, any>> {
+    private async loadReconConfig(contracts: ContractMetadata[]): Promise<Record<string, ReconConfigContract>> {
         const reconPath = this.options.reconConfigPath;
         const config = await this.buildDefaultReconConfig(contracts);
         await fs.mkdir(path.dirname(reconPath), { recursive: true });
@@ -762,6 +764,29 @@ export class ReconGenerator {
             }
         }
 
+        const collected = collectFunctions(filteredContracts, reconConfig);
+
+        if (this.options.params) {
+            if (!sourceUnits || sourceUnits.length === 0) {
+                console.warn('Input params map requested but no source units were available; skipping params file.');
+            } else {
+                const inputParamsMap = buildInputParamsMap(
+                    sourceUnits,
+                    collected.adminFunctions,
+                    collected.constructors,
+                    collected.otherFunctions,
+                );
+
+                const paramName = this.options.suiteNameSnake
+                    ? `recon-${this.options.suiteNameSnake}-params.json`
+                    : 'recon-params.json';
+                const paramPath = path.join(this.foundryRoot, paramName);
+                await fs.writeFile(paramPath, JSON.stringify(inputParamsMap, null, 2));
+                this.logDebug('Wrote parameter file', { paramPath });
+            }
+        }
+
+
         const tm = new TemplateManager(
             this.foundryRoot,
             this.options.suiteDir,
@@ -769,7 +794,13 @@ export class ReconGenerator {
             this.options.suiteNamePascal,
             this.options.dynamicDeploy ?? new Set()
         );
-        await tm.generateTemplates(filteredContracts, reconConfig);
+        await tm.generateTemplates(
+            collected.enabledContracts,
+            collected.adminFunctions,
+            collected.nonSeparatedFunctions,
+            collected.separatedByContract,
+            collected.allContractNames,
+        );
     }
 
     async listAvailable(): Promise<void> {

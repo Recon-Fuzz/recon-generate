@@ -7,6 +7,7 @@
     "recon-generate": "dist/index.js"
   },
   "scripts": {
+    "dev": "tsc -p . --watch",
     "build": "tsc -p .",
     "postbuild": "node scripts/copy-builtins.js",
     "prepare": "npm run build"
