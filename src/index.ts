@@ -6,6 +6,7 @@ import { ReconGenerator } from './generator';
 import { WakeGenerator } from './wakeGenerator';
 import { runCoverage } from './coverage';
 import { runPaths } from './pathsGenerator';
+import { runInfo } from './info';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
 import { runLink } from './link';
 
@@ -172,6 +173,26 @@ async function main() {
                 : path.join(foundryRoot, medusaConfigOpt);
 
             await runLink(foundryRoot, echidnaConfigPath, medusaConfigPath, !!opts.verbose);
+        });
+
+    program
+        .command('info <contractName>')
+        .description('Generate contract info JSON (payable, constants, function relations, etc.)')
+        .option('-o, --output <path>', 'Custom output path for the info JSON file')
+        .option('--json', 'Output JSON to terminal (also saves to file if -o is specified)')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async function(contractName) {
+            // @ts-ignore - Commander types are complex
+            const opts = this.opts();
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const outputPath = opts.output
+                ? (path.isAbsolute(opts.output) ? opts.output : path.join(foundryRoot, opts.output))
+                : undefined;
+
+            await runInfo(foundryRoot, contractName, { outputPath, json: !!opts.json });
         });
 
     program
