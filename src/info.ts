@@ -58,6 +58,7 @@ interface InfoOutput {
     assert: Record<string, Record<string, AssertInfo[]>>;
     constant_functions: Record<string, string[]>;
     constants_used: Record<string, Record<string, ConstantValue[][]>>;
+    inheritances: Record<string, string[]>;
     functions_relations: Record<string, Record<string, { impacts: string[]; is_impacted_by: string[]; external?: string }>>;
     with_fallback: string[];
     with_receive: string[];
@@ -319,6 +320,41 @@ const collectRelatedContracts = (
     }
 
     return visited;
+};
+
+/**
+ * Recursively collect all inherited contracts for a given contract
+ * Uses a visited set to avoid infinite loops
+ */
+const collectAllInheritances = (
+    contract: ContractDefinition,
+    visited: Set<number> = new Set()
+): string[] => {
+    const inheritedNames: string[] = [];
+    
+    // Get direct base contracts
+    const directBases = contract.vLinearizedBaseContracts.filter(base => base.id !== contract.id);
+    
+    for (const base of directBases) {
+        // Skip if already visited (avoid infinite loops)
+        if (visited.has(base.id)) continue;
+        visited.add(base.id);
+        
+        // Add this base contract
+        if (!inheritedNames.includes(base.name)) {
+            inheritedNames.push(base.name);
+        }
+        
+        // Recursively collect inheritances from this base
+        const baseInheritances = collectAllInheritances(base, visited);
+        for (const name of baseInheritances) {
+            if (!inheritedNames.includes(name)) {
+                inheritedNames.push(name);
+            }
+        }
+    }
+    
+    return inheritedNames;
 };
 
 const collectPayableFunctions = (contract: ContractDefinition): string[] => {
@@ -1126,6 +1162,7 @@ export const runInfo = async (
         assert: {},
         constant_functions: {},
         constants_used: {},
+        inheritances: {},
         functions_relations: {},
         with_fallback: [],
         with_receive: [],
@@ -1184,6 +1221,12 @@ export const runInfo = async (
         }
         if (hasReceive(contract)) {
             output.with_receive.push(contract.name);
+        }
+
+        // Inheritances (all base contracts recursively, excluding self)
+        const inheritedContracts = collectAllInheritances(contract);
+        if (inheritedContracts.length > 0) {
+            output.inheritances[contract.name] = inheritedContracts;
         }
     }
 
