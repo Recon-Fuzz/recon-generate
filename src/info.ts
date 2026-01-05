@@ -20,7 +20,6 @@ import {
     ModifierDefinition,
     SourceUnit,
     Statement,
-    TryCatchClause,
     TryStatement,
     UserDefinedTypeName,
     VariableDeclaration,
@@ -64,18 +63,6 @@ interface InfoOutput {
     with_receive: string[];
     coverage_map: Record<string, Record<string, CoverageBlock>>;
 }
-
-const runCmd = (cmd: string, cwd: string): Promise<void> => {
-    return new Promise((resolve, reject) => {
-        exec(cmd, { cwd, env: { ...process.env, PATH: getEnvPath() } }, (err, _stdout, stderr) => {
-            if (err) {
-                reject(new Error(stderr || err.message));
-            } else {
-                resolve();
-            }
-        });
-    });
-};
 
 interface AbiEntry {
     type: string;

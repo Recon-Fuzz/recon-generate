@@ -74,3 +74,9 @@ export type CallTree = {
     isRecursive?: boolean;
     recursiveTargetNodeId?: number;
 }
+
+export type CallTreeData = {
+  contract: string;
+  function: FunctionDefinition;
+  callTree: CallTree;
+}

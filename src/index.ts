@@ -9,6 +9,7 @@ import { runPaths } from './pathsGenerator';
 import { runInfo } from './info';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
 import { runLink } from './link';
+import { runSourcemap } from './sourcemap';
 
 type ParsedFilter = {
     contractOnly: Set<string>;
@@ -173,6 +174,27 @@ async function main() {
                 : path.join(foundryRoot, medusaConfigOpt);
 
             await runLink(foundryRoot, echidnaConfigPath, medusaConfigPath, !!opts.verbose);
+        });
+
+    program
+        .command('sourcemap')
+        .description('Generate CFGs and coverage-map.json for coverage-directed fuzzing')
+        .option('-o, --output <path>', 'Custom output directory for coverage artifacts (defaults to .recon)')
+        .option('--verbose', 'Enable verbose output for debugging')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async (opts, cmd) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const outputDir = opts.output
+                ? (path.isAbsolute(opts.output) ? opts.output : path.join(foundryRoot, opts.output))
+                : undefined;
+
+            await runSourcemap(foundryRoot, {
+                outputDir,
+                verbose: !!opts.verbose,
+            });
         });
 
     program
