@@ -9,6 +9,7 @@ import { runPaths } from './pathsGenerator';
 import { runInfo } from './info';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
 import { runLink } from './link';
+import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
 
 type ParsedFilter = {
@@ -174,6 +175,41 @@ async function main() {
                 : path.join(foundryRoot, medusaConfigOpt);
 
             await runLink(foundryRoot, echidnaConfigPath, medusaConfigPath, !!opts.verbose);
+        });
+
+    program
+        .command('link2')
+        .description('Link library addresses into echidna/medusa configs via foundry build artifacts')
+        .option('--echidna-config <path>', 'Path to echidna yaml (defaults based on --name)')
+        .option('--medusa-config <path>', 'Path to medusa json (defaults based on --name)')
+        .option('--name <suite>', 'Suite name to pick config defaults (echidna-<name>.yaml / medusa-<name>.json)')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('--verbose', 'Enable verbose output for debugging')
+        .action(async (opts, cmd) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const parentOpts = cmd.parent?.opts() || {};
+            const suiteRaw = opts.name || parentOpts.name ? String(opts.name || parentOpts.name).trim() : '';
+            const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+            const suffix = suiteSnake ? `-${suiteSnake}` : '';
+
+            const echidnaDefault = `echidna${suffix}.yaml`;
+            const medusaDefault = `medusa${suffix}.json`;
+
+            const echidnaConfigOpt = opts.echidnaConfig || echidnaDefault;
+            const medusaConfigOpt = opts.medusaConfig || medusaDefault;
+
+            const echidnaConfigPath = path.isAbsolute(echidnaConfigOpt)
+                ? echidnaConfigOpt
+                : path.join(foundryRoot, echidnaConfigOpt);
+
+            const medusaConfigPath = path.isAbsolute(medusaConfigOpt)
+                ? medusaConfigOpt
+                : path.join(foundryRoot, medusaConfigOpt);
+
+            await runLink2(foundryRoot, echidnaConfigPath, medusaConfigPath, !!opts.verbose);
         });
 
     program
