@@ -11,7 +11,7 @@ from {{contract.module}} import {{contract.name}}
 from ..properties import Properties
 
 class {{pascal contract.name}}Targets(Properties):
-    # Assumes self.{{camel contract.name}} is available from Setup
+    # Assumes self.{{instanceName contract.name}} is available from Setup
 
 {{#each flows}}
 {{flowDefinition this}}

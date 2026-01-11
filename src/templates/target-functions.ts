@@ -38,7 +38,7 @@ abstract contract TargetFunctions is
     /// AUTO GENERATED DYNAMIC DEPLOY SWITCHES ///
 {{#each dynamicContracts}}
     function switch{{pascal this.name}}(uint8 entropy) public {
-        {{camel this.name}} = {{this.name}}(_getRandom{{pascal this.name}}(entropy));
+        {{instanceName this.name}} = {{this.name}}(_getRandom{{pascal this.name}}(entropy));
     }
 
 {{/each}}
