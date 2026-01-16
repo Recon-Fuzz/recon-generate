@@ -1,7 +1,17 @@
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as $ from 'solc-typed-ast';
-import { CallType, RecordItem } from './types';
+import {
+  Abi,
+  Actor,
+  CallType,
+  ContractMetadata,
+  FunctionDefinitionParams,
+  Mode,
+  ReconConfigContract,
+  ReconConfigFunction,
+  RecordItem,
+} from './types';
 import {
   getCallType,
   getDefinitions,
@@ -46,7 +56,7 @@ const simplifySignature = (sig: string): string => {
   return `${name}(${simplifiedParams})`;
 };
 
-const signatureFromFnDef = (fnDef: $.FunctionDefinition): string => {
+export const signatureFromFnDef = (fnDef: $.FunctionDefinition): string => {
   const params = fnDef.vParameters.vParameters
     .map((p) => stripDataLocation(p.typeString ?? ''))
     .join(',');
@@ -120,7 +130,7 @@ const processFunction = (
 export const processContract = (
   contract: $.ContractDefinition
 ) => {
-  const result: Record<string, any> = {};
+  const result: Record<string, RecordItem[]> = {};
   result['vFunctions'] = [];
   const allFunctions = getDefinitions(
     contract,
@@ -141,7 +151,7 @@ export const processContract = (
     ) {
       continue;
     }
-    if (!result['vFunctions'].some((x: $.FunctionDefinition) => signatureEquals(x, fnDef))) {
+    if (!result['vFunctions'].some((x) => signatureEquals(x.ast as $.FunctionDefinition, fnDef))) {
       const rec: RecordItem = {
         ast: fnDef,
         children: processFunction(fnDef),
@@ -351,7 +361,7 @@ export async function buildCoverageMap(
       }
 
       const processed = processContract(contract);
-      const recs = (processed['vFunctions'] || []) as RecordItem[];
+      const recs = processed['vFunctions'] || [];
       if (recs.length === 0) {
         continue;
       }
@@ -427,4 +437,126 @@ export async function buildCoverageMap(
   }
 
   return normalized;
+}
+
+
+function computeSignature(item: Abi): string {
+    const inputs = item.inputs.map(i =>
+        i.internalType && i.internalType.startsWith('struct ')
+            ? i.internalType.replace(/^struct\s+/, '')
+            : i.type
+    )
+    return `${item.name ?? 'constructor'}(${inputs.join(',')})`;
+}
+
+function defaultFunctionsFromAbi(contract: ContractMetadata): ReconConfigFunction[] {
+    const functions: ReconConfigFunction[] = [];
+        for (const item of contract.abi) {
+            if (['constructor', 'function'].includes(item.type) && !item.stateMutability?.match(/^(view|pure)$/)) {
+                const sig = computeSignature(item);
+                functions.push({ signature: sig, actor: Actor.ACTOR, mode: Mode.NORMAL });
+            }
+        }
+    return functions;
+}
+
+export function collectFunctions(
+    contracts: ContractMetadata[],
+    reconConfig: Record<string, ReconConfigContract>
+): {
+    enabledContracts: ContractMetadata[];
+    adminFunctions: FunctionDefinitionParams[];
+    constructors: FunctionDefinitionParams[];
+    otherFunctions: FunctionDefinitionParams[];
+    nonSeparatedFunctions: FunctionDefinitionParams[];
+    separatedByContract: Record<string, FunctionDefinitionParams[]>;
+    allContractNames: string[];
+} {
+    const enabledContracts: ContractMetadata[] = [];
+    const adminFunctions: FunctionDefinitionParams[] = [];
+    const constructors: FunctionDefinitionParams[] = [];
+    const otherFunctions: FunctionDefinitionParams[] = [];
+    const nonSeparatedFunctions: FunctionDefinitionParams[] = [];
+    const separatedByContract: Record<string, FunctionDefinitionParams[]> = {};
+
+    for (const contract of contracts) {
+        const cfg = reconConfig[contract.jsonPath] || { enabled: true, functions: [], separated: true };
+        if (cfg.enabled === false) {
+            continue;
+        }
+        enabledContracts.push(contract);
+
+        const separated = cfg.separated !== false;
+        const functionsConfig = Array.isArray(cfg.functions) ? cfg.functions : [];
+        const functionList = functionsConfig.length > 0 ? functionsConfig : defaultFunctionsFromAbi(contract);
+
+        for (const fnCfg of functionList) {
+            const fnName = fnCfg.signature.split('(')[0];
+            const fnAbi = contract.abi.find((item: any) => {
+                if (item.type !== 'function' || item.name !== fnName) {
+                    return false;
+                }
+                const sig = computeSignature(item);
+                return sig === fnCfg.signature;
+            });
+            if (!fnAbi) {
+                continue;
+            }
+            const fnInfo: FunctionDefinitionParams & { sig: string, ast?: $.ASTNode, code?: string } = {
+                contractName: contract.name,
+                contractPath: contract.path,
+                functionName: fnAbi.name,
+                abi: fnAbi,
+                actor: fnCfg.actor || Actor.ACTOR,
+                mode: fnCfg.mode || Mode.NORMAL,
+                separated,
+                sig: fnCfg.signature,
+            };
+            if (fnCfg.actor === Actor.ADMIN) {
+                adminFunctions.push(fnInfo);
+            } else {
+                otherFunctions.push(fnInfo);
+                if (separated) {
+                    if (!separatedByContract[contract.name]) {
+                        separatedByContract[contract.name] = [];
+                    }
+                    separatedByContract[contract.name].push(fnInfo);
+                } else {
+                    nonSeparatedFunctions.push(fnInfo);
+                }
+            }
+        }
+
+        const constructorAbi = contract.abi.find(item => item.type === 'constructor');
+        if (constructorAbi) {
+            const constructorInfo: FunctionDefinitionParams & { sig: string, ast?: $.ASTNode, code?: string } = {
+                contractName: contract.name,
+                contractPath: contract.path,
+                functionName: 'constructor',
+                abi: constructorAbi,
+                actor: Actor.ACTOR,
+                mode: Mode.NORMAL,
+                separated: false,
+                sig: computeSignature(constructorAbi),
+            };
+            constructors.push(constructorInfo);
+        }
+    }
+
+    const allContractNames = [
+        'Admin',
+        'Doomsday',
+        'Managers',
+        ...Object.keys(separatedByContract)
+    ].sort();
+
+    return {
+        enabledContracts,
+        adminFunctions,
+        constructors,
+        otherFunctions,
+        nonSeparatedFunctions,
+        separatedByContract,
+        allContractNames,
+    };
 }

@@ -16,3 +16,5 @@ __pycache__/
 *.py[cod]
 .hypothesis/
 wake-coverage.cov
+
+.DS_Store

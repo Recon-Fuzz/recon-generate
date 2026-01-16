@@ -2,7 +2,7 @@ import * as path from 'path';
 import * as fs from 'fs/promises';
 import { pascal } from 'case';
 import * as templates from './templates';
-import { Actor, FunctionDefinitionParams, Mode, ContractMetadata } from './types';
+import { FunctionDefinitionParams, ContractMetadata } from './types';
 
 export class TemplateManager {
     constructor(private foundryRoot: string, private suiteDir: string, private suiteNameSnake: string, private suiteNamePascal: string, private dynamicDeploy: Set<string> = new Set()) {}
@@ -58,111 +58,13 @@ export class TemplateManager {
         }
     }
 
-    private collectFunctions(
-        contracts: ContractMetadata[],
-        reconConfig: Record<string, any>
-    ): {
-        enabledContracts: ContractMetadata[];
-        adminFunctions: FunctionDefinitionParams[];
-        otherFunctions: FunctionDefinitionParams[];
-        nonSeparatedFunctions: FunctionDefinitionParams[];
-        separatedByContract: Record<string, FunctionDefinitionParams[]>;
-        allContractNames: string[];
-    } {
-        const enabledContracts: ContractMetadata[] = [];
-        const adminFunctions: FunctionDefinitionParams[] = [];
-        const otherFunctions: FunctionDefinitionParams[] = [];
-        const nonSeparatedFunctions: FunctionDefinitionParams[] = [];
-        const separatedByContract: Record<string, FunctionDefinitionParams[]> = {};
-
-        for (const contract of contracts) {
-            const cfg = reconConfig[contract.jsonPath] || { enabled: true, functions: [], separated: true };
-            if (cfg.enabled === false) {
-                continue;
-            }
-            enabledContracts.push(contract);
-
-            const separated = cfg.separated !== false;
-            const functionsConfig = Array.isArray(cfg.functions) ? cfg.functions : [];
-            const functionList = functionsConfig.length > 0 ? functionsConfig : this.defaultFunctionsFromAbi(contract);
-
-            for (const fnCfg of functionList) {
-                const fnName = fnCfg.signature.split('(')[0];
-                const fnAbi = contract.abi.find((item: any) => {
-                    if (item.type !== 'function' || item.name !== fnName) {
-                        return false;
-                    }
-                    const sig = `${item.name}(${item.inputs.map((i: any) => i.internalType && i.internalType.startsWith('struct ')
-                        ? i.internalType.replace(/^struct\s+/, '')
-                        : i.type).join(',')})`;
-                    return sig === fnCfg.signature;
-                });
-                if (!fnAbi) {
-                    continue;
-                }
-                const fnInfo: FunctionDefinitionParams = {
-                    contractName: contract.name,
-                    contractPath: contract.path,
-                    functionName: fnAbi.name,
-                    abi: fnAbi,
-                    actor: fnCfg.actor || Actor.ACTOR,
-                    mode: fnCfg.mode || Mode.NORMAL,
-                    separated,
-                };
-                if (fnCfg.actor === Actor.ADMIN) {
-                    adminFunctions.push(fnInfo);
-                } else {
-                    otherFunctions.push(fnInfo);
-                    if (separated) {
-                        if (!separatedByContract[contract.name]) {
-                            separatedByContract[contract.name] = [];
-                        }
-                        separatedByContract[contract.name].push(fnInfo);
-                    } else {
-                        nonSeparatedFunctions.push(fnInfo);
-                    }
-                }
-            }
-        }
-
-        const allContractNames = [
-            'Admin',
-            'Doomsday',
-            'Managers',
-            ...Object.keys(separatedByContract)
-        ].sort();
-
-        return {
-            enabledContracts,
-            adminFunctions,
-            otherFunctions,
-            nonSeparatedFunctions,
-            separatedByContract,
-            allContractNames,
-        };
-    }
-
-    private defaultFunctionsFromAbi(contract: ContractMetadata) {
-        const functions = [] as { signature: string; actor: Actor; mode: Mode }[];
-            for (const item of contract.abi) {
-                if (item.type === 'function' && !item.stateMutability?.match(/^(view|pure)$/)) {
-                    const sig = `${item.name}(${item.inputs.map((i: any) => i.internalType && i.internalType.startsWith('struct ')
-                        ? i.internalType.replace(/^struct\s+/, '')
-                        : i.type).join(',')})`;
-                    functions.push({ signature: sig, actor: Actor.ACTOR, mode: Mode.NORMAL });
-                }
-            }
-        return functions;
-    }
-
-    async generateTemplates(contracts: ContractMetadata[], reconConfig: Record<string, any>): Promise<void> {
-        const {
-            enabledContracts,
-            adminFunctions,
-            nonSeparatedFunctions,
-            separatedByContract,
-            allContractNames,
-        } = this.collectFunctions(contracts, reconConfig);
+    async generateTemplates(
+        enabledContracts: ContractMetadata[],
+        adminFunctions: FunctionDefinitionParams[],
+        nonSeparatedFunctions: FunctionDefinitionParams[],
+        separatedByContract: Record<string, FunctionDefinitionParams[]>,
+        allContractNames: string[],
+    ): Promise<void> {
 
         const contractsForSetup = enabledContracts.map(contract => ({ ...contract, isDynamic: this.dynamicDeploy.has(contract.name) }));
         const dynamicContracts = enabledContracts

@@ -95,6 +95,7 @@ async function main() {
         .option('--dynamic-deploy <names>', 'Comma-separated contract names to enable dynamic deploy lists')
         .option('--debug', 'Print debug info about filters and selection')
         .option('--coverage', 'Write coverage information to recon-coverage.json (or recon-<name>-coverage.json)')
+        .option('--params', 'Generate input parameters mapping to recon-params.json (or recon-<name>-params.json)')
         .option('--list', 'List available contracts/functions (after filters) and exit')
         .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
         .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
@@ -361,6 +362,7 @@ async function main() {
                 suiteNameSnake: suiteSnake,
                 suiteNamePascal: suitePascal,
                 coverage: !!opts.coverage,
+                params: !!opts.params,
             });
 
             if (opts.list) {
