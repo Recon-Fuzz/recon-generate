@@ -104,8 +104,7 @@ const formatEchidnaYaml = (config: any, libraries: string[]): string => {
 
     let out = yaml.stringify(cfg, { indent: 2 });
     if (libraries.length === 0) {
-        out += 'cryticArgs: []\n';
-        out += 'deployContracts: []\n';
+        out += 'cryticArgs: ["--foundry-compile-all"]\n';
         return out;
     }
 
@@ -144,7 +143,7 @@ const updateMedusaConfig = async (configPath: string, libraries: string[], verbo
         const libraryArgs = libraries.map((lib, index) => `(${lib},${generateHexAddress(index)})`).join(',');
         parsed.compilation.platformConfig.args = ['--compile-libraries', libraryArgs, '--foundry-compile-all'];
     } else {
-        delete parsed.compilation.platformConfig.args;
+        parsed.compilation.platformConfig.args = ['--foundry-compile-all'];
     }
 
     if (verbose) {

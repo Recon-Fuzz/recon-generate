@@ -307,7 +307,7 @@ export class ReconGenerator {
                                     continue;
                                 }
 
-                                if (isAbstract && !isExplicitlyIncluded && !isExplicitlyMocked) {
+                                if (isAbstract) {
                                     this.logDebug('Skipping abstract contract', { contractName, sourcePath });
                                     continue;
                                 }

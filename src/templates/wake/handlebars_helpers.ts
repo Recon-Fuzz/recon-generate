@@ -2,6 +2,19 @@ import { pascal, snake, camel } from "case";
 import Handlebars from "handlebars";
 import { Actor, Mode } from '../../types'; // Keeping types for Actor/Mode
 
+/**
+ * Returns a safe instance name for a contract.
+ * If camelCase(name) equals the original name (e.g., "fB" -> "fB"),
+ * prefix with "_" to avoid type/variable name collision.
+ */
+function safeInstanceName(name: string): string {
+    const camelName = camel(name);
+    if (camelName === name) {
+        return `_${camelName}`;
+    }
+    return camelName;
+}
+
 export function registerWakeHelpers(handlebars: typeof Handlebars) {
     handlebars.registerHelper('snake', function (str: string): string {
         return snake(str);
@@ -13,6 +26,10 @@ export function registerWakeHelpers(handlebars: typeof Handlebars) {
 
     handlebars.registerHelper('pascal', function (str: string): string {
         return pascal(str);
+    });
+
+    handlebars.registerHelper('instanceName', function (str: string): string {
+        return safeInstanceName(str);
     });
 
     /**
@@ -34,7 +51,7 @@ export function registerWakeHelpers(handlebars: typeof Handlebars) {
      * Expects: { contractName, method: { name, args: [{name, type}] }, actor, mode }
      */
     handlebars.registerHelper('flowDefinition', function ({ contractName, method, actor, mode }) {
-        const contractVar = camel(contractName);
+        const instanceVar = safeInstanceName(contractName);  // For instance access: self._fB.method
         const funcName = method.name;
 
         // Build parameter list
@@ -62,7 +79,7 @@ export function registerWakeHelpers(handlebars: typeof Handlebars) {
 
         // Handle different modes (using existing logic, though pytypes inspection doesn't perfectly enable this yet)
         let methodBody: string = `${senderLine}
-        # self.${contractVar}.${funcName}(${callArgsStr}from_=sender)`;
+        # self.${instanceVar}.${funcName}(${callArgsStr}from_=sender)`;
 
         // We wrap in try-except by default per "identical suite" robustness usually found in these tools
         // But user said "user only need to fix the setup and add invariants" implies flows should work or fail?
@@ -70,7 +87,7 @@ export function registerWakeHelpers(handlebars: typeof Handlebars) {
 
         methodBody = `${senderLine}
         try:
-            self.${contractVar}.${funcName}(${callArgsStr}from_=sender)
+            self.${instanceVar}.${funcName}(${callArgsStr}from_=sender)
         except Exception:
             pass`;
 

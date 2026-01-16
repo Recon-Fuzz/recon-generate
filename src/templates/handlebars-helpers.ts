@@ -9,6 +9,19 @@ function capitalizeFirstLetter(string: string) {
     return string.charAt(0).toUpperCase() + string.slice(1);
 }
 
+/**
+ * Returns a safe instance name for a contract.
+ * If camelCase(name) equals the original name (e.g., "fB" -> "fB"),
+ * prefix with "_" to avoid type/variable name collision.
+ */
+function safeInstanceName(name: string): string {
+    const camelName = camel(name);
+    if (camelName === name) {
+        return `_${camelName}`;
+    }
+    return camelName;
+}
+
 function getUsableInternalType(internalType: string): string {
     if (internalType.split(" ").length > 1) {
         return internalType.split(" ")[1];
@@ -64,8 +77,13 @@ export function registerHelpers(handlebars: typeof Handlebars) {
         return pascal(str);
     });
 
+    handlebars.registerHelper('instanceName', function (str: string): string {
+        return safeInstanceName(str);
+    });
+
     handlebars.registerHelper('functionDefinition', function ({ contractName, abi, actor, mode }) {
-        contractName = camel(contractName);
+        const funcPrefix = camel(contractName);  // For function names: fB_method
+        const instanceVar = safeInstanceName(contractName);  // For instance access: _fB.method
         let modifiers = [] as string[];
         if (abi.stateMutability === 'payable') {
             modifiers.push('payable');
@@ -125,39 +143,39 @@ export function registerHelpers(handlebars: typeof Handlebars) {
 
         if (mode === Mode.NORMAL || mode === Mode.FAIL) {
             return `
-    function ${contractName}_${abi.name}(${abi.inputs
+    function ${funcPrefix}_${abi.name}(${abi.inputs
                     .map(
                         (input: ParamDefinition) =>
                             `${conditionallyAddMemoryLocation(input.type, extractType(input))} ${inputNames[abi.inputs.indexOf(input)]}`
                     )
                     .join(", ")}) public ${modifiersStr}{
-        ${contractName}.${abi.name}${valueStr}(${abi.inputs
+        ${instanceVar}.${abi.name}${valueStr}(${abi.inputs
                     .map((input: ParamDefinition, index: number) => inputNames[index] || getDefaultValue(input.type))
                     .join(", ")});${mode === 'fail'
                         ? `
-        t(false, "${contractName}_${abi.name}");`
+        t(false, "${funcPrefix}_${abi.name}");`
                         : ""
                 }
     }`;
         } else {
             return `
-    function ${contractName}_${abi.name}(${abi.inputs
+    function ${funcPrefix}_${abi.name}(${abi.inputs
                     .map(
                         (input: ParamDefinition) =>
                             `${conditionallyAddMemoryLocation(input.type, extractType(input))} ${inputNames[abi.inputs.indexOf(input)]}`
                     )
                     .join(", ")}) public ${modifiersStr}{
         ${hasOutputs ? `${outputs}
-        try ${contractName}.${abi.name}${valueStr}(${abi.inputs
+        try ${instanceVar}.${abi.name}${valueStr}(${abi.inputs
                         .map((input: ParamDefinition, index: number) => inputNames[index] || getDefaultValue(input.type))
                         .join(", ")}) returns (${returnTypes}) {
             ${assignValues}
         }`
-                    : `try ${contractName}.${abi.name}(${abi.inputs
+                    : `try ${instanceVar}.${abi.name}(${abi.inputs
                         .map((input: ParamDefinition, index: number) => inputNames[index] || getDefaultValue(input.type))
                         .join(", ")}) {}`
                 } catch {
-          ${hasOutputs ? "  " : "  "}t(false, "${contractName}_${abi.name}");
+          ${hasOutputs ? "  " : "  "}t(false, "${funcPrefix}_${abi.name}");
       ${hasOutputs ? "  " : "  "}}
     }`;
         }

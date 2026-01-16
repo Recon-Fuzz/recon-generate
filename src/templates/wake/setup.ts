@@ -19,7 +19,7 @@ class Setup(FuzzTest, ActorManager, AssetManager, Utils):
     admin: Account
     # Contracts
     {{#each contracts}}
-    {{camel name}}: {{name}}
+    {{instanceName name}}: {{name}}
     {{/each}}
 
     def setup(self):
@@ -36,7 +36,7 @@ class Setup(FuzzTest, ActorManager, AssetManager, Utils):
         {{#each contracts}}
         # Deploy {{name}}
         # Args: {{#each deploy_args}}{{name}}: {{type}}, {{/each}}
-        self.{{camel name}} = {{name}}.deploy(
+        self.{{instanceName name}} = {{name}}.deploy(
             {{#each deploy_args}}{{name}}={{pythonDefault type}}, {{/each}}
             from_=self.admin
         )

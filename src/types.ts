@@ -109,3 +109,8 @@ export interface InputParamsMap {
     version: string;
     contracts: Record<string, InputVariablesConfig>;
 }
+export type CallTreeData = {
+  contract: string;
+  function: FunctionDefinition;
+  callTree: CallTree;
+}

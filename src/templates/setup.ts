@@ -24,9 +24,9 @@ import "{{this.path}}";
 
 abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
 {{#each contracts}}
-    {{this.name}} {{camel this.name}};
+    {{this.name}} {{instanceName this.name}};
     {{#if this.isDynamic}}
-    address[] {{camel this.name}}_s;
+    address[] {{instanceName this.name}}_s;
     {{/if}}
 {{/each}}
     
@@ -34,9 +34,9 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
     /// This contains all calls to be performed in the tester constructor, both for Echidna and Foundry
     function setup() internal virtual override {
         {{#each contracts}}
-        {{camel this.name}} = new {{this.name}}(); // TODO: Add parameters here
+        {{instanceName this.name}} = new {{this.name}}(); // TODO: Add parameters here
         {{#if this.isDynamic}}
-        {{camel this.name}}_s.push(address({{camel this.name}}));
+        {{instanceName this.name}}_s.push(address({{instanceName this.name}}));
         {{/if}}
         {{/each}}
     }
@@ -45,7 +45,7 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
     {{#each contracts}}
     {{#if this.isDynamic}}
     function _getRandom{{pascal this.name}}(uint8 index) internal view returns (address) {
-        return {{camel this.name}}_s[index % {{camel this.name}}_s.length];
+        return {{instanceName this.name}}_s[index % {{instanceName this.name}}_s.length];
     }
 
     {{/if}}

@@ -6,8 +6,11 @@ import { ReconGenerator } from './generator';
 import { WakeGenerator } from './wakeGenerator';
 import { runCoverage } from './coverage';
 import { runPaths } from './pathsGenerator';
+import { runInfo } from './info';
 import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
 import { runLink } from './link';
+import { runLink as runLink2 } from './link2';
+import { runSourcemap } from './sourcemap';
 
 type ParsedFilter = {
     contractOnly: Set<string>;
@@ -173,6 +176,82 @@ async function main() {
                 : path.join(foundryRoot, medusaConfigOpt);
 
             await runLink(foundryRoot, echidnaConfigPath, medusaConfigPath, !!opts.verbose);
+        });
+
+    program
+        .command('link2')
+        .description('Link library addresses into echidna/medusa configs via foundry build artifacts')
+        .option('--echidna-config <path>', 'Path to echidna yaml (defaults based on --name)')
+        .option('--medusa-config <path>', 'Path to medusa json (defaults based on --name)')
+        .option('--name <suite>', 'Suite name to pick config defaults (echidna-<name>.yaml / medusa-<name>.json)')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('--verbose', 'Enable verbose output for debugging')
+        .action(async (opts, cmd) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const parentOpts = cmd.parent?.opts() || {};
+            const suiteRaw = opts.name || parentOpts.name ? String(opts.name || parentOpts.name).trim() : '';
+            const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+            const suffix = suiteSnake ? `-${suiteSnake}` : '';
+
+            const echidnaDefault = `echidna${suffix}.yaml`;
+            const medusaDefault = `medusa${suffix}.json`;
+
+            const echidnaConfigOpt = opts.echidnaConfig || echidnaDefault;
+            const medusaConfigOpt = opts.medusaConfig || medusaDefault;
+
+            const echidnaConfigPath = path.isAbsolute(echidnaConfigOpt)
+                ? echidnaConfigOpt
+                : path.join(foundryRoot, echidnaConfigOpt);
+
+            const medusaConfigPath = path.isAbsolute(medusaConfigOpt)
+                ? medusaConfigOpt
+                : path.join(foundryRoot, medusaConfigOpt);
+
+            await runLink2(foundryRoot, echidnaConfigPath, medusaConfigPath, !!opts.verbose);
+        });
+
+    program
+        .command('sourcemap')
+        .description('Generate CFGs and coverage-map.json for coverage-directed fuzzing')
+        .option('-o, --output <path>', 'Custom output directory for coverage artifacts (defaults to .recon)')
+        .option('--verbose', 'Enable verbose output for debugging')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async (opts, cmd) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const outputDir = opts.output
+                ? (path.isAbsolute(opts.output) ? opts.output : path.join(foundryRoot, opts.output))
+                : undefined;
+
+            await runSourcemap(foundryRoot, {
+                outputDir,
+                verbose: !!opts.verbose,
+            });
+        });
+
+    program
+        .command('info <contractName>')
+        .description('Generate contract info JSON (payable, constants, function relations, etc.)')
+        .option('-o, --output <path>', 'Custom output path for the info JSON file')
+        .option('--json', 'Output JSON to terminal (also saves to file if -o is specified)')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async function(contractName) {
+            // @ts-ignore - Commander types are complex
+            const opts = this.opts();
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            const outputPath = opts.output
+                ? (path.isAbsolute(opts.output) ? opts.output : path.join(foundryRoot, opts.output))
+                : undefined;
+
+            await runInfo(foundryRoot, contractName, { outputPath, json: !!opts.json });
         });
 
     program

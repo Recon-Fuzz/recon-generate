@@ -1,5 +1,6 @@
 import * as path from 'path';
 import * as fs from 'fs/promises';
+import { pascal } from 'case';
 import * as templates from './templates';
 import { FunctionDefinitionParams, ContractMetadata } from './types';
 
@@ -97,7 +98,7 @@ export class TemplateManager {
         };
 
         for (const [contractName, functions] of Object.entries(separatedByContract)) {
-            const targetPath = path.join(suiteTargetsDir, `${contractName}Targets.sol`);
+            const targetPath = path.join(suiteTargetsDir, `${pascal(contractName)}Targets.sol`);
             files[targetPath] = templates.targetsTemplate({
                 contractName,
                 path: functions.length > 0 ? functions[0].contractPath : '',

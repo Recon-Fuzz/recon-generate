@@ -413,7 +413,7 @@ export class WakeGenerator {
             }
             const hasCreationCode = typeof c.creation_code === 'string' && c.creation_code.trim().length > 0;
             if (!hasCreationCode) {
-                this.logDebug('Skipping contract without creation code (likely abstract)', { contract: c.name, module: c.module });
+                this.logDebug('Skipping contract without creation code (abstract)', { contract: c.name, module: c.module });
                 continue;
             }
             if (!this.isContractAllowed(c.name)) {
@@ -549,6 +549,7 @@ export class WakeGenerator {
                 if (!explicitlyIncluded && isInterface) {
                     return false;
                 }
+                // Always filter abstract contracts (no creation code), even if explicitly included
                 const hasCreationCode = typeof c.creation_code === 'string' && c.creation_code.trim().length > 0;
                 if (!hasCreationCode) {
                     return false;
