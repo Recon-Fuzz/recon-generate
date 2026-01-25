@@ -12,14 +12,9 @@ import {Setup} from "./Setup.sol";
 // ghost variables for tracking state variable values before and after function calls
 abstract contract BeforeAfter is Setup {
 
- // Operation types - one per target function for precise property assertions
-    enum OpType {
-        NONE{{#each functions}},
-        {{scream contractName}}_{{scream abi.name}}{{/each}}
-    }
-
-    // Tracks which function is currently executing
-    OpType public currentOperation;
+   // Tracks which function selector is currently executing
+    // Using bytes4 selector instead of enum to avoid 256 member limit
+    bytes4 public currentOperation;
 
     struct Vars {
         uint256 __ignore__;
@@ -35,8 +30,8 @@ abstract contract BeforeAfter is Setup {
     }
 
 
-    // Like updateGhosts, but also tracks which operation is running
-    modifier trackOp(OpType op) {
+  // Sets currentOperation to the function selector before execution
+    modifier trackOp(bytes4 op) {
         currentOperation = op;
         __before();
         _;

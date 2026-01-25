@@ -103,14 +103,6 @@ export class TemplateManager {
 
     const suiteTargetsDir = path.join(suiteRel, "targets");
 
-    // Collect ALL functions for OpType enum generation
-    // The enum needs one entry per function regardless of how it's organized
-    const allFunctions = [
-      ...adminFunctions, // Functions in AdminTargets.sol
-      ...nonSeparatedFunctions, // Functions in TargetFunctions.sol
-      ...Object.values(separatedByContract).flat(), // Functions in <Contract>Targets.sol
-    ];
-
     const files: Record<string, string> = {
       [`echidna${suffix}.yaml`]: templates.echidnaConfigTemplate({
         corpusDir: `echidna${suffix}`,
@@ -121,9 +113,9 @@ export class TemplateManager {
       [`halmos${suffix}.toml`]: templates.halmosConfigTemplate({
         cryticToFoundryName,
       }),
-      [path.join(suiteRel, "BeforeAfter.sol")]: templates.beforeAfterTemplate({
-        functions: allFunctions,
-      }),
+      [path.join(suiteRel, "BeforeAfter.sol")]: templates.beforeAfterTemplate(
+        {}
+      ),
       [path.join(suiteRel, `${cryticTesterName}.sol`)]:
         templates.cryticTesterTemplate({
           cryticTesterName,

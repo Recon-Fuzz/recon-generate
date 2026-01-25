@@ -98,12 +98,14 @@ export function registerHelpers(handlebars: typeof Handlebars) {
       const instanceVar = safeInstanceName(contractName); // For instance access: _fB.method
       let modifiers = [] as string[];
 
-      // Add operation type tracking modifier FIRST
-      // This sets currentOperation before __before() runs
-      const enumValue = `OpType.${snake(contractName).toUpperCase()}_${snake(
-        abi.name
-      ).toUpperCase()}`;
-      modifiers.push(`trackOp(${enumValue})`);
+      // Build the function signature string from ABI
+      // Format: "functionName(type1,type2,...)"
+      const paramTypes = abi.inputs.map((input: any) => input.type).join(",");
+      const signature = `${abi.name}(${paramTypes})`;
+
+      // Use keccak256 to compute selector - works for all functions including overloads
+      const selectorExpr = `bytes4(keccak256("${signature}"))`;
+      modifiers.push(`trackOp(${selectorExpr})`);
 
       if (abi.stateMutability === "payable") {
         modifiers.push("payable");
