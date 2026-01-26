@@ -12,6 +12,7 @@ import { doomsdayTargetsTemplate } from "./targets/doomsday-targets";
 import { managersTargetsTemplate } from "./targets/managers-targets";
 import { targetsTemplate } from "./targets/targets";
 import { selectorStorageTemplate } from "./selector-storage";
+import { readmeTemplate } from "./readme";
 
 export {
   echidnaConfigTemplate,
@@ -28,4 +29,5 @@ export {
   managersTargetsTemplate,
   targetsTemplate,
   selectorStorageTemplate,
+  readmeTemplate,
 };

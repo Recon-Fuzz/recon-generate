@@ -196,6 +196,13 @@ export class TemplateManager {
         templates.doomsdayTargetsTemplate({}),
       [path.join(suiteTargetsDir, "ManagersTargets.sol")]:
         templates.managersTargetsTemplate({}),
+
+      [path.join(suiteRel, "README.md")]: templates.readmeTemplate({
+        suiteFolder: path.basename(this.suiteDir),
+        cryticTesterName,
+        cryticToFoundryName,
+        configSuffix: suffix,
+      }),
     };
 
     for (const [contractName, functions] of Object.entries(
