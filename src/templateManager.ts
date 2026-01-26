@@ -23,6 +23,7 @@ export class TemplateManager {
       `medusa${suffix}.json`,
       `halmos${suffix}.toml`,
       path.join(suiteRel, "BeforeAfter.sol"),
+      path.join(suiteRel, "SelectorStorage.sol"),
       path.join(suiteRel, `${cryticTesterName}.sol`),
       path.join(suiteRel, `${cryticToFoundryName}.sol`),
       path.join(suiteRel, "Properties.sol"),
@@ -102,6 +103,58 @@ export class TemplateManager {
     const cryticToFoundryName = `CryticToFoundry${this.suiteNamePascal}`;
 
     const suiteTargetsDir = path.join(suiteRel, "targets");
+    // Collect all functions to count overloads
+    const allFunctionsRaw = [
+      ...adminFunctions,
+      ...nonSeparatedFunctions,
+      ...Object.values(separatedByContract).flat(),
+    ];
+
+    // Simple overload tracking with plain objects
+    const counts: Record<string, number> = {};
+
+    for (const fn of allFunctionsRaw) {
+      const key = `${fn.contractName}_${fn.abi.name}`;
+      counts[key] = (counts[key] || 0) + 1;
+    }
+
+    // Helper to add overloadIndex to a function array
+    const addOverloadIndices = (
+      functions: FunctionDefinitionParams[]
+    ): FunctionDefinitionParams[] => {
+      const indices: Record<string, number> = {};
+      return functions.map((fn) => {
+        const key = `${fn.contractName}_${fn.abi.name}`;
+        if (counts[key] > 1) {
+          const idx = indices[key] || 0;
+          indices[key] = idx + 1;
+          return { ...fn, overloadIndex: idx };
+        }
+        return fn;
+      });
+    };
+
+    // Apply overload indexing to all function arrays
+    const indexedAdminFunctions = addOverloadIndices(adminFunctions);
+    const indexedNonSeparatedFunctions = addOverloadIndices(
+      nonSeparatedFunctions
+    );
+    const indexedSeparatedByContract: Record<
+      string,
+      FunctionDefinitionParams[]
+    > = {};
+    for (const [contractName, functions] of Object.entries(
+      separatedByContract
+    )) {
+      indexedSeparatedByContract[contractName] = addOverloadIndices(functions);
+    }
+
+    // All functions with overload indices for SelectorStorage
+    const allFunctions = [
+      ...indexedAdminFunctions,
+      ...indexedNonSeparatedFunctions,
+      ...Object.values(indexedSeparatedByContract).flat(),
+    ];
 
     const files: Record<string, string> = {
       [`echidna${suffix}.yaml`]: templates.echidnaConfigTemplate({
@@ -116,6 +169,10 @@ export class TemplateManager {
       [path.join(suiteRel, "BeforeAfter.sol")]: templates.beforeAfterTemplate(
         {}
       ),
+      [path.join(suiteRel, "SelectorStorage.sol")]:
+        templates.selectorStorageTemplate({
+          functions: allFunctions,
+        }),
       [path.join(suiteRel, `${cryticTesterName}.sol`)]:
         templates.cryticTesterTemplate({
           cryticTesterName,
@@ -129,12 +186,12 @@ export class TemplateManager {
       }),
       [path.join(suiteRel, "TargetFunctions.sol")]:
         templates.targetFunctionsTemplate({
-          functions: nonSeparatedFunctions,
+          functions: indexedNonSeparatedFunctions,
           contracts: allContractNames,
           dynamicContracts,
         }),
       [path.join(suiteTargetsDir, "AdminTargets.sol")]:
-        templates.adminTargetsTemplate({ functions: adminFunctions }),
+        templates.adminTargetsTemplate({ functions: indexedAdminFunctions }),
       [path.join(suiteTargetsDir, "DoomsdayTargets.sol")]:
         templates.doomsdayTargetsTemplate({}),
       [path.join(suiteTargetsDir, "ManagersTargets.sol")]:
@@ -142,7 +199,7 @@ export class TemplateManager {
     };
 
     for (const [contractName, functions] of Object.entries(
-      separatedByContract
+      indexedSeparatedByContract
     )) {
       const targetPath = path.join(
         suiteTargetsDir,

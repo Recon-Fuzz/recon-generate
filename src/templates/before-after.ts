@@ -8,6 +8,7 @@ export const beforeAfterTemplate = handlebars.compile(
 pragma solidity ^0.8.0;
 
 import {Setup} from "./Setup.sol";
+import {SelectorStorage} from "./SelectorStorage.sol";
 
 // ghost variables for tracking state variable values before and after function calls
 abstract contract BeforeAfter is Setup {

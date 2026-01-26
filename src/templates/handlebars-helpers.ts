@@ -1,6 +1,11 @@
 import { pascal, snake, camel } from "case";
 import Handlebars from "handlebars";
-import { Actor, ParamDefinition, Mode } from "../types";
+import {
+  Actor,
+  ParamDefinition,
+  Mode,
+  FunctionDefinitionParams,
+} from "../types";
 
 function capitalizeFirstLetter(string: string) {
   if (string.length === 0) {
@@ -91,21 +96,39 @@ export function registerHelpers(handlebars: typeof Handlebars) {
     return safeInstanceName(str);
   });
 
+  // Selector constant name: CONTRACT_FUNCTION or CONTRACT_FUNCTION_0 for overloads
+  handlebars.registerHelper(
+    "selectorConstName",
+    function (fn: FunctionDefinitionParams): string {
+      const contract = snake(fn.contractName).toUpperCase();
+      const func = snake(fn.abi.name!).toUpperCase();
+      const suffix =
+        fn.overloadIndex !== undefined ? `_${fn.overloadIndex}` : "";
+      return `${contract}_${func}${suffix}`;
+    }
+  );
+
+  // Function signature: "functionName(type1,type2)"
+  handlebars.registerHelper(
+    "functionSignature",
+    function (fn: FunctionDefinitionParams): string {
+      const paramTypes = fn.abi.inputs.map((input) => input.type).join(",");
+      return `${fn.abi.name}(${paramTypes})`;
+    }
+  );
+
   handlebars.registerHelper(
     "functionDefinition",
-    function ({ contractName, abi, actor, mode }) {
+    function ({ contractName, abi, actor, mode, overloadIndex }) {
       const funcPrefix = camel(contractName); // For function names: fB_method
       const instanceVar = safeInstanceName(contractName); // For instance access: _fB.method
       let modifiers = [] as string[];
 
-      // Build the function signature string from ABI
-      // Format: "functionName(type1,type2,...)"
-      const paramTypes = abi.inputs.map((input: any) => input.type).join(",");
-      const signature = `${abi.name}(${paramTypes})`;
-
-      // Use keccak256 to compute selector - works for all functions including overloads
-      const selectorExpr = `bytes4(keccak256("${signature}"))`;
-      modifiers.push(`trackOp(${selectorExpr})`);
+      // Use constant from SelectorStorage
+      const contract = snake(contractName).toUpperCase();
+      const func = snake(abi.name).toUpperCase();
+      const suffix = overloadIndex !== undefined ? `_${overloadIndex}` : "";
+      modifiers.push(`trackOp(SelectorStorage.${contract}_${func}${suffix})`);
 
       if (abi.stateMutability === "payable") {
         modifiers.push("payable");
