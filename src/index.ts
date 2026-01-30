@@ -11,6 +11,7 @@ import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
 import { runLink } from './link';
 import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
+import { runDictionary } from './dictionary';
 
 type ParsedFilter = {
     contractOnly: Set<string>;
@@ -231,6 +232,31 @@ async function main() {
             await runSourcemap(foundryRoot, {
                 outputDir,
                 verbose: !!opts.verbose,
+            });
+        });
+
+    program
+        .command('dictionary <buildInfo>')
+        .description('Extract storage variables with contract/interface types from build-info')
+        .option('-o, --output <path>', 'Custom output path for the dictionary JSON file')
+        .option('--json', 'Output JSON to terminal (also saves to file if -o is specified)')
+        .option('--src-prefix <prefix>', 'Source directory prefix to filter (default: "src/")', 'src/')
+        .action(async function(buildInfoPath: string) {
+            // @ts-ignore - Commander types are complex
+            const opts = this.opts();
+
+            const resolvedBuildInfo = path.isAbsolute(buildInfoPath)
+                ? buildInfoPath
+                : path.resolve(process.cwd(), buildInfoPath);
+
+            const outputPath = opts.output
+                ? (path.isAbsolute(opts.output) ? opts.output : path.resolve(process.cwd(), opts.output))
+                : undefined;
+
+            await runDictionary(resolvedBuildInfo, {
+                outputPath,
+                json: !!opts.json,
+                srcPrefix: opts.srcPrefix,
             });
         });
 
