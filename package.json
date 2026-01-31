@@ -1,6 +1,6 @@
 {
   "name": "recon-generate",
-  "version": "0.0.25",
+  "version": "0.0.26",
   "description": "CLI to scaffold Recon fuzzing suite inside Foundry projects",
   "main": "dist/index.js",
   "bin": {
