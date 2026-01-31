@@ -191,6 +191,12 @@ const typeStringToSolidityType = (typeString: string, value?: string): string =>
         return 'string';
     }
 
+    // Handle contract/interface types - these are addresses at runtime
+    // e.g., "contract IFoo", "contract Foo", "interface IBar"
+    if (typeString.startsWith('contract ') || typeString.startsWith('interface ')) {
+        return 'address';
+    }
+
     // Handle basic types
     const basicTypes = [
         'bool', 'address', 'bytes', 'string',
