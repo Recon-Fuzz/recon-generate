@@ -219,6 +219,27 @@ const formatLiteralValue = (lit: Literal): string => {
     return lit.value ?? '';
 };
 
+/**
+ * Get the effective type of a literal, considering type conversions.
+ * e.g., for `address(0x100)`, returns 'address' instead of 'int_const'
+ */
+const getEffectiveLiteralType = (lit: Literal): string => {
+    const value = formatLiteralValue(lit);
+
+    // Check if the literal is inside a type conversion like address(0x100)
+    const parent = lit.parent;
+    if (parent instanceof FunctionCall && parent.kind === FunctionCallKind.TypeConversion) {
+        // Use the conversion target type
+        const targetType = parent.typeString;
+        if (targetType) {
+            return typeStringToSolidityType(targetType, value);
+        }
+    }
+
+    // Fall back to the literal's own type
+    return typeStringToSolidityType(lit.typeString ?? '', value);
+};
+
 const getAllContracts = (sourceUnits: SourceUnit[]): Map<string, ContractDefinition> => {
     const contracts = new Map<string, ContractDefinition>();
     for (const unit of sourceUnits) {
@@ -565,7 +586,8 @@ const collectConstantsUsed = async (contract: ContractDefinition): Promise<Recor
         // Collect literal constants
         for (const lit of fnDef.getChildrenByType(Literal)) {
             const value = formatLiteralValue(lit);
-            const type = typeStringToSolidityType(lit.typeString ?? '', value);
+            // Use effective type which considers type conversions like address(0x100)
+            const type = getEffectiveLiteralType(lit);
             // Each constant is wrapped in an array (matching slither format)
             literals.push([{ value, type }]);
         }
