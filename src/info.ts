@@ -553,13 +553,12 @@ const collectAssertStatements = (
  */
 const collectConstantsUsed = async (contract: ContractDefinition): Promise<Record<string, ConstantValue[][]>> => {
     const constantsUsed: Record<string, ConstantValue[][]> = {};
+    // Collect constants from ALL functions in the C3 linearization (including internal/private)
+    // This is critical for fuzzing as constants in setup() and internal helpers are relevant
     const allFunctions = getDefinitions(contract, 'vFunctions', true).reverse() as FunctionDefinition[];
 
     for (const fnDef of allFunctions) {
-        if (fnDef.visibility !== FunctionVisibility.External && fnDef.visibility !== FunctionVisibility.Public) {
-            continue;
-        }
-
+        // No visibility filter - we want constants from all functions in the inheritance chain
         const sig = signatureFromFnDef(fnDef);
         const literals: ConstantValue[][] = [];
 
@@ -921,8 +920,7 @@ const buildCoverageBlockFromIfStatement = (
     absolutePath: string
 ): CoverageBlock[] => {
     const blocks: CoverageBlock[] = [];
-    const content = sourceContents.get(absolutePath) || '';
-    
+
     // True branch
     if (ifStmt.vTrueBody) {
         const trueBranch = buildCoverageBlockFromStatementOrBlock(
