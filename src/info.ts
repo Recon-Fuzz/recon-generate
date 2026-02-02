@@ -1,8 +1,6 @@
-import { exec } from 'child_process';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import {
-    ASTReader,
     Assignment,
     Block,
     ContractDefinition,
@@ -24,7 +22,7 @@ import {
     UserDefinedTypeName,
     VariableDeclaration,
 } from 'solc-typed-ast';
-import { getDefinitions, getEnvPath, isStateVarAssignment, getStateVarAssignment, getLines, highLevelCall } from './utils';
+import { getDefinitions, isStateVarAssignment, getStateVarAssignment, getLines, highLevelCall, loadLatestBuildInfo } from './utils';
 import { findZ3Solutions, cleanupZ3, setZ3Silent } from './z3Solver';
 import { buildCallTree, CallTreeBuilderContext } from './analyzer/call-tree-builder';
 import { CallTree } from './types';
@@ -62,6 +60,7 @@ interface InfoOutput {
     with_fallback: string[];
     with_receive: string[];
     coverage_map: Record<string, Record<string, CoverageBlock>>;
+    exclude_from_fuzzing: string[];
 }
 
 interface AbiEntry {
@@ -77,39 +76,10 @@ interface BuildInfoData {
     contractAbis: Map<string, AbiEntry[]>;
 }
 
-const loadLatestBuildInfo = async (
-    foundryRoot: string,
-): Promise<BuildInfoData> => {
-    const outDir = path.join(foundryRoot, 'out');
-    const buildInfoDir = path.join(outDir, 'build-info');
-    let files: { name: string; path: string; mtime: Date }[] = [];
-
-    try {
-        const entries = await fs.readdir(buildInfoDir);
-        const jsonFiles = entries.filter((f) => f.endsWith('.json'));
-        files = await Promise.all(jsonFiles.map(async (f) => ({
-            name: f,
-            path: path.join(buildInfoDir, f),
-            mtime: (await fs.stat(path.join(buildInfoDir, f))).mtime,
-        })));
-    } catch (e) {
-        throw new Error(`No build-info directory found at ${buildInfoDir}: ${e}`);
-    }
-
-    if (files.length === 0) {
-        throw new Error(`No build-info JSON files found in ${buildInfoDir}.`);
-    }
-
-    const latestFile = files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0].path;
-    const fileContent = await fs.readFile(latestFile, 'utf-8');
-    const buildInfo = JSON.parse(fileContent);
-    const buildOutput = buildInfo.output ?? buildInfo;
-
-    if (!buildOutput) {
-        throw new Error(`Build-info file ${latestFile} is missing output data.`);
-    }
-
-    // Extract ABIs from contracts
+/**
+ * Extract ABIs from build output
+ */
+const extractAbis = (buildOutput: any): Map<string, AbiEntry[]> => {
     const contractAbis = new Map<string, AbiEntry[]>();
     if (buildOutput.contracts) {
         for (const [_filePath, contracts] of Object.entries(buildOutput.contracts as Record<string, any>)) {
@@ -120,23 +90,7 @@ const loadLatestBuildInfo = async (
             }
         }
     }
-
-    const filteredAstData: any = { ...buildOutput };
-    if (filteredAstData.sources) {
-        const validSources: any = {};
-        for (const [key, content] of Object.entries(filteredAstData.sources as any)) {
-            const ast = (content as any).ast || (content as any).legacyAST || (content as any).AST;
-            if (ast && (ast.nodeType === 'SourceUnit' || ast.name === 'SourceUnit')) {
-                validSources[key] = content;
-            }
-        }
-        filteredAstData.sources = validSources;
-    }
-
-    const reader = new ASTReader();
-    const sourceUnits = reader.read(filteredAstData);
-
-    return { sourceUnits, contractAbis };
+    return contractAbis;
 };
 
 const stripDataLocation = (raw: string): string => {
@@ -1120,6 +1074,44 @@ const hasReceive = (contract: ContractDefinition): boolean => {
 };
 
 /**
+ * Check if a function contains a fuzzFromHere() call
+ */
+const hasFuzzFromHereCall = (fnDef: FunctionDefinition): boolean => {
+    for (const call of fnDef.getChildrenByType(FunctionCall)) {
+        const expr = call.vExpression;
+        if (expr instanceof MemberAccess && expr.memberName === 'fuzzFromHere') {
+            return true;
+        }
+    }
+    return false;
+};
+
+/**
+ * Collect public/external functions that contain vm.fuzzFromHere() calls
+ * These functions should be excluded from fuzzing
+ */
+const collectExcludeFromFuzzing = (contract: ContractDefinition): string[] => {
+    const exclude: string[] = [];
+    const allFunctions = getDefinitions(contract, 'vFunctions', true).reverse() as FunctionDefinition[];
+
+    for (const fnDef of allFunctions) {
+        // Only check public/external functions
+        if (fnDef.visibility !== FunctionVisibility.External && fnDef.visibility !== FunctionVisibility.Public) {
+            continue;
+        }
+
+        if (hasFuzzFromHereCall(fnDef)) {
+            // Use function name (not signature) as per the expected output format
+            if (!exclude.includes(fnDef.name)) {
+                exclude.push(fnDef.name);
+            }
+        }
+    }
+
+    return exclude;
+};
+
+/**
  * Load source file contents for source location info
  */
 const loadSourceContents = async (
@@ -1152,10 +1144,11 @@ export const runInfo = async (
         setZ3Silent(true);
     }
 
-    const { sourceUnits, contractAbis } = await loadLatestBuildInfo(foundryRoot);
+    const { sourceUnits, buildOutput } = await loadLatestBuildInfo(foundryRoot);
     if (!sourceUnits || sourceUnits.length === 0) {
         throw new Error('No source units were produced from the build; cannot generate info.');
     }
+    const contractAbis = extractAbis(buildOutput);
 
     // Load source file contents for assert info
     const sourceContents = await loadSourceContents(sourceUnits);
@@ -1180,7 +1173,11 @@ export const runInfo = async (
         with_fallback: [],
         with_receive: [],
         coverage_map: {},
+        exclude_from_fuzzing: [],
     };
+
+    // Collect functions to exclude from fuzzing (from target contract)
+    output.exclude_from_fuzzing = collectExcludeFromFuzzing(targetContract);
 
     // Collect info for all related contracts
     for (const contract of relatedContracts) {

@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import {
     ASTNode, ContractDefinition, Assignment,
+    ASTReader,
     ASTWriter,
     DataLocation,
     DefaultASTWriterMapping,
@@ -14,6 +15,7 @@ import {
     LatestCompilerVersion,
     MemberAccess,
     PrettyFormatter,
+    SourceUnit,
     VariableDeclaration,
     EventDefinition,
     ErrorDefinition,
@@ -431,3 +433,107 @@ export function resolveSuper(
     }
     return undefined;
 }
+
+/**
+ * Result from loading build info
+ */
+export interface BuildInfoResult {
+    sourceUnits: SourceUnit[];
+    buildOutput: any;  // Raw build output for ABI extraction
+}
+
+/**
+ * Parse build output and return source units.
+ * This is the core parsing logic used by both loadLatestBuildInfo and loadBuildInfoFromFile.
+ *
+ * @param buildOutput - The raw build output object
+ * @param skipPatterns - Optional array of patterns to skip (e.g., ['test/', 'script/'])
+ * @returns Array of SourceUnit objects
+ */
+export const parseBuildOutput = (
+    buildOutput: any,
+    skipPatterns: string[] = [],
+): SourceUnit[] => {
+    const filteredAstData: any = { ...buildOutput };
+    if (filteredAstData.sources) {
+        const validSources: any = {};
+        for (const [key, content] of Object.entries(filteredAstData.sources as any)) {
+            // Skip sources matching any of the skip patterns
+            if (skipPatterns.length > 0) {
+                const shouldSkip = skipPatterns.some(pattern => key.includes(pattern));
+                if (shouldSkip) {
+                    continue;
+                }
+            }
+
+            const ast = (content as any).ast || (content as any).legacyAST || (content as any).AST;
+            if (ast && (ast.nodeType === 'SourceUnit' || ast.name === 'SourceUnit')) {
+                validSources[key] = content;
+            }
+        }
+        filteredAstData.sources = validSources;
+    }
+
+    const reader = new ASTReader();
+    return reader.read(filteredAstData);
+};
+
+/**
+ * Load build info from a specific file path.
+ *
+ * @param buildInfoPath - Path to the build-info JSON file
+ * @param skipPatterns - Optional array of patterns to skip (e.g., ['test/', 'script/'])
+ * @returns Object containing sourceUnits and raw buildOutput
+ */
+export const loadBuildInfoFromFile = async (
+    buildInfoPath: string,
+    skipPatterns: string[] = [],
+): Promise<BuildInfoResult> => {
+    const fileContent = await fs.readFile(buildInfoPath, 'utf-8');
+    const buildInfo = JSON.parse(fileContent);
+    const buildOutput = buildInfo.output ?? buildInfo;
+
+    if (!buildOutput) {
+        throw new Error(`Build-info file ${buildInfoPath} is missing output data.`);
+    }
+
+    const sourceUnits = parseBuildOutput(buildOutput, skipPatterns);
+    return { sourceUnits, buildOutput };
+};
+
+/**
+ * Load the latest build info from a Foundry project.
+ *
+ * @param foundryRoot - The root directory of the Foundry project
+ * @param outputDir - The output directory relative to foundryRoot (default: 'out')
+ * @param skipPatterns - Optional array of patterns to skip (e.g., ['test/', 'script/'])
+ * @returns Object containing sourceUnits and raw buildOutput
+ */
+export const loadLatestBuildInfo = async (
+    foundryRoot: string,
+    outputDir: string = 'out',
+    skipPatterns: string[] = [],
+): Promise<BuildInfoResult> => {
+    const outDir = path.join(foundryRoot, outputDir);
+    const buildInfoDir = path.join(outDir, 'build-info');
+    let files: { name: string; path: string; mtime: Date }[] = [];
+
+    try {
+        const entries = await fs.readdir(buildInfoDir);
+        const jsonFiles = entries.filter((f) => f.endsWith('.json'));
+        files = await Promise.all(jsonFiles.map(async (f) => ({
+            name: f,
+            path: path.join(buildInfoDir, f),
+            mtime: (await fs.stat(path.join(buildInfoDir, f))).mtime,
+        })));
+    } catch (e) {
+        throw new Error(`No build-info directory found at ${buildInfoDir}: ${e}`);
+    }
+
+    if (files.length === 0) {
+        throw new Error(`No build-info JSON files found in ${buildInfoDir}.`);
+    }
+
+    const latestFile = files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0].path;
+    return loadBuildInfoFromFile(latestFile, skipPatterns);
+};

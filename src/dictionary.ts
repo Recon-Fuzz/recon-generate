@@ -1,6 +1,5 @@
 import * as fs from 'fs/promises';
 import {
-    ASTReader,
     ContractDefinition,
     ContractKind,
     SourceUnit,
@@ -12,7 +11,7 @@ import {
     Identifier,
     MemberAccess,
 } from 'solc-typed-ast';
-import { getDefinitions } from './utils';
+import { getDefinitions, loadLatestBuildInfo } from './utils';
 
 interface ConstructorParam {
     name: string;
@@ -33,40 +32,6 @@ interface FileContracts {
 interface DictionaryOutput {
     [filePath: string]: FileContracts;
 }
-
-interface BuildInfoData {
-    sourceUnits: SourceUnit[];
-}
-
-/**
- * Load build-info from a JSON file
- */
-const loadBuildInfo = async (buildInfoPath: string): Promise<BuildInfoData> => {
-    const fileContent = await fs.readFile(buildInfoPath, 'utf-8');
-    const buildInfo = JSON.parse(fileContent);
-    const buildOutput = buildInfo.output ?? buildInfo;
-
-    if (!buildOutput) {
-        throw new Error(`Build-info file ${buildInfoPath} is missing output data.`);
-    }
-
-    const filteredAstData: any = { ...buildOutput };
-    if (filteredAstData.sources) {
-        const validSources: any = {};
-        for (const [key, content] of Object.entries(filteredAstData.sources as any)) {
-            const ast = (content as any).ast || (content as any).legacyAST || (content as any).AST;
-            if (ast && (ast.nodeType === 'SourceUnit' || ast.name === 'SourceUnit')) {
-                validSources[key] = content;
-            }
-        }
-        filteredAstData.sources = validSources;
-    }
-
-    const reader = new ASTReader();
-    const sourceUnits = reader.read(filteredAstData);
-
-    return { sourceUnits };
-};
 
 /**
  * Check if a type string represents an address, contract, or interface type
@@ -214,7 +179,7 @@ const findStateVarCasts = (
  * Run the dictionary command
  */
 export const runDictionary = async (
-    buildInfoPath: string,
+    foundryRoot: string,
     options: {
         outputPath?: string;
         json?: boolean;
@@ -224,11 +189,11 @@ export const runDictionary = async (
     const log = options.json ? () => {} : console.log.bind(console);
     const srcPrefix = options.srcPrefix ?? 'src/';
 
-    log(`[recon-generate] Loading build-info from ${buildInfoPath}`);
+    log(`[recon-generate] Loading build-info from ${foundryRoot}`);
 
-    const { sourceUnits } = await loadBuildInfo(buildInfoPath);
+    const { sourceUnits } = await loadLatestBuildInfo(foundryRoot);
     if (!sourceUnits || sourceUnits.length === 0) {
-        throw new Error('No source units were produced from the build-info; cannot generate dictionary.');
+        throw new Error('No source units were produced from the build; cannot generate dictionary.');
     }
 
     log(`[recon-generate] Found ${sourceUnits.length} source units`);

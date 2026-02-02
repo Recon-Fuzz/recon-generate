@@ -13,6 +13,9 @@ import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
 import { runDictionary } from './dictionary';
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const packageJson = require('../package.json');
+
 type ParsedFilter = {
     contractOnly: Set<string>;
     functions: Map<string, Set<string>>;
@@ -85,6 +88,7 @@ async function main() {
 
     program
         .name('recon-generate')
+        .version(packageJson.version, '-v, --version', 'Output the current version')
         .description('Scaffold Recon fuzzing suite inside a Foundry project')
         .option('-o, --output <path>', 'Custom output folder for tests (recon will be appended if missing)')
         .option('-r, --recon <path>', 'Path to recon.json configuration')
@@ -236,24 +240,24 @@ async function main() {
         });
 
     program
-        .command('dictionary <buildInfo>')
+        .command('dictionary')
         .description('Extract storage variables with contract/interface types from build-info')
         .option('-o, --output <path>', 'Custom output path for the dictionary JSON file')
         .option('--json', 'Output JSON to terminal (also saves to file if -o is specified)')
         .option('--src-prefix <prefix>', 'Source directory prefix to filter (default: "src/")', 'src/')
-        .action(async function(buildInfoPath: string) {
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async function() {
             // @ts-ignore - Commander types are complex
             const opts = this.opts();
-
-            const resolvedBuildInfo = path.isAbsolute(buildInfoPath)
-                ? buildInfoPath
-                : path.resolve(process.cwd(), buildInfoPath);
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
 
             const outputPath = opts.output
-                ? (path.isAbsolute(opts.output) ? opts.output : path.resolve(process.cwd(), opts.output))
+                ? (path.isAbsolute(opts.output) ? opts.output : path.join(foundryRoot, opts.output))
                 : undefined;
 
-            await runDictionary(resolvedBuildInfo, {
+            await runDictionary(foundryRoot, {
                 outputPath,
                 json: !!opts.json,
                 srcPrefix: opts.srcPrefix,

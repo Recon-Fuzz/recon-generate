@@ -6,8 +6,8 @@ import parser from '@solidity-parser/parser';
 import { TemplateManager } from './templateManager';
 import { buildCoverageMap, collectFunctions } from './processor';
 import { Actor, ContractMetadata, Mode, ReconConfigContract, ReconConfigFunction } from './types';
-import { fileExists, getEnvPath } from './utils';
-import { ASTReader, SourceUnit } from 'solc-typed-ast';
+import { fileExists, getEnvPath, loadLatestBuildInfo } from './utils';
+import { SourceUnit } from 'solc-typed-ast';
 import { buildInputParamsMap } from './inputParams';
 
 export type FilterSpec = {
@@ -605,78 +605,23 @@ export class ReconGenerator {
         }
 
         let sourceUnits: SourceUnit[] = [];
-        const reader = new ASTReader();
         try {
-            const buildInfoDir = path.join(this.outDir(), 'build-info');
-            this.logDebug('Scanning build-info directory', { buildInfoDir });
-            const allFiles = await fs.readdir(buildInfoDir);
-            const jsonFiles = allFiles.filter(f => f.endsWith('.json'));
-            const filesWithStats = await Promise.all(
-                jsonFiles.map(async f => ({
-                    name: f,
-                    path: path.join(buildInfoDir, f),
-                    mtime: (await fs.stat(path.join(buildInfoDir, f))).mtime
-                }))
-            );
-            const files = filesWithStats.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
-
-            if (files.length === 0) {
-                console.warn('❌ No build-info JSON files found');
-            }
-
-            const latestFile = files[0]?.path;
-            if (latestFile) {
-                const fileContent = await fs.readFile(latestFile, 'utf-8');
-                const buildInfo = JSON.parse(fileContent);
-
-                const buildOutput = buildInfo.output ?? buildInfo;
-                if (buildOutput) {
-                    const filteredAstData: any = { ...buildOutput };
-                    if (filteredAstData.sources) {
-                        const validSources: any = {};
-
-                        // Paths to skip - test and script directories
-                        const skipPatterns = [
-                            'test/',
-                            'tests/',
-                            'script/',
-                            'scripts/',
-                            'contracts/test/',
-                            'contracts/script/',
-                            'contracts/scripts/',
-                            'forge-std/'
-                        ];
-
-                        for (const [key, content] of Object.entries(filteredAstData.sources as any)) {
-                            // Skip test and script files
-                            const shouldSkip = skipPatterns.some(pattern => key.includes(pattern));
-                            if (shouldSkip) {
-                                this.logDebug('Skipping source (pattern match)', { key });
-                                continue;
-                            }
-
-                            const ast = (content as any).ast || (content as any).legacyAST || (content as any).AST;
-
-                            if (ast && (ast.nodeType === "SourceUnit" || ast.name === "SourceUnit")) {
-                                validSources[key] = content;
-                            } else {
-                                this.logDebug('Skipping source (no source unit)', { key });
-                            }
-                        }
-
-                        filteredAstData.sources = validSources;
-                        this.logDebug('Filtered sources for AST read', { kept: Object.keys(validSources).length, keys: Object.keys(validSources) });
-                    } else {
-                        this.logDebug('No sources present in build output');
-                    }
-
-                    try {
-                        sourceUnits = reader.read(filteredAstData);
-                    } catch (e) {
-                    }
-                }
-            }
+            // Paths to skip - test and script directories
+            const skipPatterns = [
+                'test/',
+                'tests/',
+                'script/',
+                'scripts/',
+                'contracts/test/',
+                'contracts/script/',
+                'contracts/scripts/',
+                'forge-std/'
+            ];
+            const result = await loadLatestBuildInfo(this.foundryRoot, '.recon/out', skipPatterns);
+            sourceUnits = result.sourceUnits;
+            this.logDebug('Loaded source units', { count: sourceUnits.length });
         } catch (e) {
+            this.logDebug('Failed to load build info', { error: String(e) });
         }
 
         // Generate mocks if requested, then rebuild to pick them up
