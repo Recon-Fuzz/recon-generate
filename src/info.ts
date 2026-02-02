@@ -22,7 +22,7 @@ import {
     UserDefinedTypeName,
     VariableDeclaration,
 } from 'solc-typed-ast';
-import { getDefinitions, isStateVarAssignment, getStateVarAssignment, getLines, highLevelCall, loadLatestBuildInfo } from './utils';
+import { getDefinitions, isStateVarAssignment, getStateVarAssignment, getLines, highLevelCall, loadLatestBuildInfo, toSource } from './utils';
 import { findZ3Solutions, cleanupZ3, setZ3Silent } from './z3Solver';
 import { buildCallTree, CallTreeBuilderContext } from './analyzer/call-tree-builder';
 import { CallTree } from './types';
@@ -1077,18 +1077,12 @@ const hasReceive = (contract: ContractDefinition): boolean => {
  * Check if a function contains a fuzzFromHere() call
  */
 const hasFuzzFromHereCall = (fnDef: FunctionDefinition): boolean => {
-    for (const call of fnDef.getChildrenByType(FunctionCall)) {
-        const expr = call.vExpression;
-        if (expr instanceof MemberAccess && expr.memberName === 'fuzzFromHere') {
-            return true;
-        }
-    }
-    return false;
+    return toSource(fnDef).includes('fuzzFromHere');
 };
 
 /**
- * Collect public/external functions that contain vm.fuzzFromHere() calls
- * These functions should be excluded from fuzzing
+ * Collect public/external functions that contain fuzzFromHere() calls.
+ * These functions should be excluded from fuzzing.
  */
 const collectExcludeFromFuzzing = (contract: ContractDefinition): string[] => {
     const exclude: string[] = [];
