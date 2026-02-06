@@ -17,7 +17,7 @@ import {Panic} from "@recon/Panic.sol";
 
 {{#if path}}import "{{path}}";{{/if}}
 {{#each extraImports}}
-import "{{this}}";
+import { {{this.name}} } from "{{this.path}}";
 {{/each}}
 
 abstract contract {{pascal contractName}}Targets is

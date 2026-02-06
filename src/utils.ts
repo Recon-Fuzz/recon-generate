@@ -682,16 +682,21 @@ export function buildExportedSymbolsMap(buildOutput: any): SymbolsInfo {
     return { byFile, definedIn };
 }
 
+export interface ExtraImport {
+    name: string;
+    path: string;
+}
+
 /**
  * Given imported file paths, function definitions, and symbol maps, returns a list of
- * extra import paths needed for types referenced in function parameters but not available
+ * named imports needed for types referenced in function parameters but not available
  * through already-imported files.
  */
 export function resolveExtraImports(
     importedPaths: string[],
     functions: FunctionDefinitionParams[],
     symbolsInfo: SymbolsInfo,
-): string[] {
+): ExtraImport[] {
     // Collect all referenced type names from all function inputs and outputs
     const allParams: ParamDefinition[] = [];
     for (const fn of functions) {
@@ -713,14 +718,16 @@ export function resolveExtraImports(
     }
 
     // For each referenced type not available, find its definition file
-    const extraPaths = new Set<string>();
-    for (const typeName of referenced) {
+    const results: ExtraImport[] = [];
+    const seen = new Set<string>();
+    for (const typeName of Array.from(referenced).sort()) {
         if (available.has(typeName)) continue;
         const defFile = symbolsInfo.definedIn.get(typeName);
-        if (defFile) {
-            extraPaths.add(defFile);
+        if (defFile && !seen.has(typeName)) {
+            seen.add(typeName);
+            results.push({ name: typeName, path: defFile });
         }
     }
 
-    return Array.from(extraPaths).sort();
+    return results;
 }
