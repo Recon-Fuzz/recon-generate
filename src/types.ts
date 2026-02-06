@@ -43,6 +43,8 @@ export type ContractMetadata = {
   enabled: boolean;
   functionConfigs?: FunctionConfig[];
   separated?: boolean;
+  isLegacy?: boolean;        // true if pragma <0.8
+  interfacePath?: string;    // e.g. "src/interfaces/IContractName.sol"
 };
 
 export type FunctionConfig = {

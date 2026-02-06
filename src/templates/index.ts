@@ -13,6 +13,10 @@ import { managersTargetsTemplate } from "./targets/managers-targets";
 import { targetsTemplate } from "./targets/targets";
 import { selectorStorageTemplate } from "./selector-storage";
 import { readmeTemplate } from "./readme";
+import { bytecodeDeployerTemplate } from "./bytecode-deployer";
+import { legacyBytecodesTemplate } from "./legacy-bytecodes";
+import { legacyScriptContent } from "./legacy-script";
+import { makefileTemplate } from "./makefile";
 
 export {
   echidnaConfigTemplate,
@@ -30,4 +34,8 @@ export {
   targetsTemplate,
   selectorStorageTemplate,
   readmeTemplate,
+  bytecodeDeployerTemplate,
+  legacyBytecodesTemplate,
+  legacyScriptContent,
+  makefileTemplate,
 };

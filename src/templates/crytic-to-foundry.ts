@@ -20,6 +20,18 @@ contract {{cryticToFoundryName}} is Test, TargetFunctions, FoundryAsserts {
 
         targetContract(address(this));
     }
+{{#if hasLegacy}}
+
+    /// @dev Foundry path: deploy pre-0.8 contracts from compiled artifacts.
+    /// deployCode reads bytecode from out/ at runtime — no generation step needed.
+    function _deployLegacy(string memory artifact) internal override returns (address) {
+        return deployCode(artifact);
+    }
+
+    function _deployLegacy(string memory artifact, bytes memory constructorArgs) internal override returns (address) {
+        return deployCode(artifact, constructorArgs);
+    }
+{{/if}}
 
     // forge test --match-test test_crytic -vvv
     function test_crytic() public {

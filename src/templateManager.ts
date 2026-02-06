@@ -11,7 +11,8 @@ export class TemplateManager {
     private suiteDir: string,
     private suiteNameSnake: string,
     private suiteNamePascal: string,
-    private dynamicDeploy: Set<string> = new Set()
+    private dynamicDeploy: Set<string> = new Set(),
+    private hasLegacy: boolean = false
   ) {}
 
   private skipList(): string[] {
@@ -19,7 +20,7 @@ export class TemplateManager {
     const suffix = this.suiteNameSnake ? `-${this.suiteNameSnake}` : "";
     const cryticTesterName = `CryticTester${this.suiteNamePascal}`;
     const cryticToFoundryName = `CryticToFoundry${this.suiteNamePascal}`;
-    return [
+    const list = [
       `echidna${suffix}.yaml`,
       `medusa${suffix}.json`,
       `halmos${suffix}.toml`,
@@ -37,6 +38,14 @@ export class TemplateManager {
       path.join(suiteRel, "targets/DoomsdayTargets.sol"),
       path.join(suiteRel, "targets/ManagersTargets.sol"),
     ];
+    if (this.hasLegacy) {
+      list.push(
+        path.join(suiteRel, "helpers/BytecodeDeployer.sol"),
+        path.join(suiteRel, "helpers/LegacyBytecodes.sol"),
+        "Makefile",
+      );
+    }
+    return list;
   }
 
   private async shouldGenerateFile(filePath: string): Promise<boolean> {
@@ -179,12 +188,17 @@ export class TemplateManager {
         templates.cryticTesterTemplate({
           cryticTesterName,
           suiteNameSuffix: suffix,
+          hasLegacy: this.hasLegacy,
         }),
       [path.join(suiteRel, `${cryticToFoundryName}.sol`)]:
-        templates.cryticToFoundryTemplate({ cryticToFoundryName }),
+        templates.cryticToFoundryTemplate({
+          cryticToFoundryName,
+          hasLegacy: this.hasLegacy,
+        }),
       [path.join(suiteRel, "Properties.sol")]: templates.propertiesTemplate({}),
       [path.join(suiteRel, "Setup.sol")]: templates.setupTemplate({
         contracts: contractsForSetup,
+        hasLegacy: this.hasLegacy,
       }),
       [path.join(suiteRel, "TargetFunctions.sol")]:
         templates.targetFunctionsTemplate({
@@ -210,6 +224,21 @@ export class TemplateManager {
       }),
     };
 
+    // Legacy support files — only generated when pre-0.8 contracts detected
+    if (this.hasLegacy) {
+      files[path.join(suiteRel, "helpers/BytecodeDeployer.sol")] =
+        templates.bytecodeDeployerTemplate;
+      files[path.join(suiteRel, "helpers/LegacyBytecodes.sol")] =
+        templates.legacyBytecodesTemplate;
+      files["script/generate-legacy-bytecodes.sh"] =
+        templates.legacyScriptContent(suiteRel);
+      files["Makefile"] = templates.makefileTemplate({
+        cryticTesterName,
+        cryticToFoundryName,
+        configSuffix: suffix,
+      });
+    }
+
     for (const [contractName, functions] of Object.entries(
       indexedSeparatedByContract
     )) {
@@ -217,12 +246,14 @@ export class TemplateManager {
         suiteTargetsDir,
         `${pascal(contractName)}Targets.sol`
       );
+      const contractMeta = enabledContracts.find(c => c.name === contractName);
       const contractPath = functions.length > 0 ? functions[0].contractPath : "";
       const importedPaths = contractPath ? [contractPath] : [];
       files[targetPath] = templates.targetsTemplate({
         contractName,
         path: contractPath,
         functions,
+        isLegacy: contractMeta?.isLegacy ?? false,
         extraImports: symbolsInfo ? resolveExtraImports(importedPaths, functions, symbolsInfo) : [],
       });
     }
@@ -249,6 +280,11 @@ export class TemplateManager {
         await fs.writeFile(outputPath, finalContent);
       } else {
         await fs.writeFile(outputPath, content);
+      }
+
+      // Make shell scripts executable
+      if (name.endsWith(".sh")) {
+        await fs.chmod(outputPath, 0o755);
       }
     }
   }

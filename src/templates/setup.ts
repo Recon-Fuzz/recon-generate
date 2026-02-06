@@ -19,27 +19,29 @@ import {Utils} from "@recon/Utils.sol";
 
 // Your deps
 {{#each contracts}}
-import "{{this.path}}";
+{{#if this.isLegacy}}import { I{{this.name}} } from "{{this.interfacePath}}";
+{{else}}import "{{this.path}}";
+{{/if}}
 {{/each}}
 
 abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
 {{#each contracts}}
-    {{this.name}} {{instanceName this.name}};
+    {{#if this.isLegacy}}I{{this.name}}{{else}}{{this.name}}{{/if}} {{instanceName this.name}};
     {{#if this.isDynamic}}
     address[] {{instanceName this.name}}_s;
     {{/if}}
 {{/each}}
-    
+
     /// === Setup === ///
     /// This contains all calls to be performed in the tester constructor, both for Echidna and Foundry
     function setup() internal virtual override {
-        {{#each contracts}}
-        {{instanceName this.name}} = new {{this.name}}(); // TODO: Add parameters here
-        {{#if this.isDynamic}}
-        {{instanceName this.name}}_s.push(address({{instanceName this.name}}));
-        {{/if}}
-        {{/each}}
-    }
+{{#each contracts}}
+{{#if this.isLegacy}}        {{instanceName this.name}} = I{{this.name}}(_deployLegacy("{{artifactKey this}}")); // TODO: Add constructor args if needed
+{{else}}        {{instanceName this.name}} = new {{this.name}}(); // TODO: Add parameters here
+{{/if}}
+{{#if this.isDynamic}}        {{instanceName this.name}}_s.push(address({{instanceName this.name}}));
+{{/if}}
+{{/each}}    }
 
     /// === Dynamic deploy helpers === ///
     {{#each contracts}}
@@ -50,10 +52,19 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
 
     {{/if}}
     {{/each}}
+{{#if hasLegacy}}
+    /// === Legacy deployment === ///
+    /// @dev Deploy a pre-0.8 contract by artifact name (same format as deployCode).
+    /// Override in CryticTester (BytecodeDeployer) and CryticToFoundry (deployCode).
+    function _deployLegacy(string memory artifact) internal virtual returns (address);
 
+    /// @dev Deploy a pre-0.8 contract with constructor arguments.
+    function _deployLegacy(string memory artifact, bytes memory constructorArgs) internal virtual returns (address);
+
+{{/if}}
     /// === MODIFIERS === ///
     /// Prank admin and actor
-    
+
     modifier asAdmin {
         vm.prank(address(this));
         _;

@@ -111,6 +111,12 @@ export function registerHelpers(handlebars: typeof Handlebars) {
     return safeInstanceName(str);
   });
 
+  // Artifact key: "Filename.sol:ContractName" — same format as Foundry's deployCode()
+  handlebars.registerHelper("artifactKey", function (contract: any): string {
+    const filename = contract.path.split("/").pop();
+    return `${filename}:${contract.name}`;
+  });
+
   // Selector constant name: CONTRACT_FUNCTION or CONTRACT_FUNCTION_0 for overloads
   handlebars.registerHelper(
     "selectorConstName",

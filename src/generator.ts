@@ -92,6 +92,103 @@ export class ReconGenerator {
         });
     }
 
+    private runCmdCapture(cmd: string, cwd: string): Promise<string> {
+        return new Promise((resolve, reject) => {
+            exec(cmd, { cwd, env: { ...process.env, PATH: getEnvPath() }, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+                if (err) {
+                    reject(new Error(stderr || err.message));
+                } else {
+                    resolve(stdout);
+                }
+            });
+        });
+    }
+
+    private async isPre08Contract(sourcePath: string): Promise<boolean> {
+        const absPath = path.isAbsolute(sourcePath) ? sourcePath : path.join(this.foundryRoot, sourcePath);
+        try {
+            const content = await fs.readFile(absPath, 'utf8');
+            return /pragma\s+solidity\s+.*0\.[4-7]/.test(content);
+        } catch {
+            return false;
+        }
+    }
+
+    private async generateInterface(contractName: string, jsonPath: string, config: FoundryConfig): Promise<string | null> {
+        const interfaceName = `I${contractName}`;
+        const interfacesDir = path.join(this.foundryRoot, config.src, 'interfaces');
+        const interfaceFile = path.join(interfacesDir, `${interfaceName}.sol`);
+
+        // Don't overwrite existing interfaces (may be user-edited)
+        if (await fileExists(interfaceFile)) {
+            this.logDebug('Interface already exists, skipping', { interfaceFile });
+            return path.relative(this.foundryRoot, interfaceFile).replace(/\\/g, '/');
+        }
+
+        // Read ABI from artifact
+        const absJsonPath = path.isAbsolute(jsonPath) ? jsonPath : path.join(this.foundryRoot, jsonPath);
+        let abi: any[];
+        try {
+            const content = await fs.readFile(absJsonPath, 'utf8');
+            const json = JSON.parse(content);
+            abi = json.abi;
+        } catch (e) {
+            this.logDebug('Failed to read ABI for interface generation', { contractName, error: String(e) });
+            return null;
+        }
+
+        if (!abi || abi.length === 0) {
+            this.logDebug('Empty ABI, skipping interface generation', { contractName });
+            return null;
+        }
+
+        // Write ABI to temp file for cast
+        const tmpDir = path.join(this.foundryRoot, '.recon');
+        await fs.mkdir(tmpDir, { recursive: true });
+        const tmpAbiFile = path.join(tmpDir, `${contractName}_abi.json`);
+        await fs.writeFile(tmpAbiFile, JSON.stringify(abi));
+
+        try {
+            const castOutput = await this.runCmdCapture(
+                `cast interface --name "${interfaceName}" "${tmpAbiFile}"`,
+                this.foundryRoot
+            );
+
+            if (!castOutput || castOutput.trim().length === 0) {
+                this.logDebug('cast interface returned empty output', { contractName });
+                return null;
+            }
+
+            // Strip any SPDX/pragma lines from cast output, add our own
+            const stripped = castOutput
+                .split('\n')
+                .filter(line => !line.startsWith('// SPDX') && !line.startsWith('pragma '))
+                .join('\n')
+                .replace(/^\n+/, '');
+
+            const interfaceContent = [
+                '// SPDX-License-Identifier: GPL-2.0',
+                `// AUTO-GENERATED from ${contractName} ABI — regenerate with: ./script/generate-legacy-bytecodes.sh`,
+                'pragma solidity ^0.8.0;',
+                '',
+                stripped,
+                '',
+            ].join('\n');
+
+            await fs.mkdir(interfacesDir, { recursive: true });
+            await fs.writeFile(interfaceFile, interfaceContent);
+            console.log(`[recon-generate] Generated interface: ${interfaceName}.sol`);
+
+            return path.relative(this.foundryRoot, interfaceFile).replace(/\\/g, '/');
+        } catch (e) {
+            this.logDebug('cast interface failed', { contractName, error: String(e) });
+            console.warn(`[recon-generate] Warning: could not generate interface for ${contractName} (cast interface failed)`);
+            return null;
+        } finally {
+            try { await fs.unlink(tmpAbiFile); } catch { /* ignore */ }
+        }
+    }
+
     private async ensureFoundryConfigExists() {
         if (!(await fileExists(this.options.foundryConfigPath))) {
             throw new Error(`foundry.toml not found at ${this.options.foundryConfigPath}. Run recon-generate from a Foundry project root or pass --foundry-config <path>.`);
@@ -352,6 +449,13 @@ export class ReconGenerator {
                                 if (isGeneratedMock) {
                                     displayedPath = path.relative(this.foundryRoot, path.join(this.options.suiteDir, 'mocks', `${contractName}.sol`));
                                 }
+
+                                // Detect pre-0.8 pragma
+                                const isLegacy = await this.isPre08Contract(sourcePath);
+                                if (isLegacy) {
+                                    this.logDebug('Detected pre-0.8 contract', { contractName: String(contractName), sourcePath });
+                                }
+
                                 contracts.push({
                                     path: displayedPath,
                                     name: contractName as string,
@@ -359,6 +463,7 @@ export class ReconGenerator {
                                     abi: json.abi,
                                     enabled: true,
                                     separated: true,
+                                    isLegacy,
                                 });
                             }
                         }
@@ -696,6 +801,19 @@ export class ReconGenerator {
 
         this.logDebug('Contracts after filters', { count: filteredContracts.length });
 
+        // Generate interfaces for legacy (pre-0.8) contracts
+        const legacyContracts = filteredContracts.filter(c => c.isLegacy);
+        if (legacyContracts.length > 0) {
+            console.log(`[recon-generate] Detected ${legacyContracts.length} pre-0.8 contract(s), generating interfaces...`);
+            for (const c of legacyContracts) {
+                const interfacePath = await this.generateInterface(c.name, c.jsonPath, config);
+                if (interfacePath) {
+                    c.interfacePath = interfacePath;
+                }
+            }
+        }
+        const hasLegacy = legacyContracts.length > 0;
+
         const reconConfig = await this.loadReconConfig(filteredContracts);
 
         if (this.options.coverage) {
@@ -764,7 +882,8 @@ export class ReconGenerator {
             this.options.suiteDir,
             this.options.suiteNameSnake,
             this.options.suiteNamePascal,
-            this.options.dynamicDeploy ?? new Set()
+            this.options.dynamicDeploy ?? new Set(),
+            hasLegacy
         );
         await tm.generateTemplates(
             collected.enabledContracts,
@@ -774,6 +893,26 @@ export class ReconGenerator {
             collected.allContractNames,
             symbolsInfo,
         );
+
+        // Auto-run generate-legacy-bytecodes.sh if legacy contracts were detected
+        if (hasLegacy) {
+            const scriptPath = path.join(this.foundryRoot, 'script', 'generate-legacy-bytecodes.sh');
+            if (await fileExists(scriptPath)) {
+                try {
+                    console.log('[recon-generate] Running generate-legacy-bytecodes.sh...');
+                    await this.runCmd(`bash "${scriptPath}"`, this.foundryRoot);
+                    console.log('[recon-generate] Legacy bytecodes generated successfully.');
+                } catch (e) {
+                    console.warn(`[recon-generate] Warning: generate-legacy-bytecodes.sh failed. Run \`make build\` manually.`);
+                    this.logDebug('Script failed', { error: String(e) });
+                }
+            }
+
+            console.log('[recon-generate] Pre-0.8 contracts detected. Notes:');
+            console.log('  - Use `make build` for two-pass compilation (required for Echidna/Medusa)');
+            console.log('  - Use `make foundry` to run Foundry tests');
+            console.log('  - If using viaIR in foundry.toml, disable it (incompatible with solc 0.7.x and below)');
+        }
     }
 
     async listAvailable(): Promise<void> {

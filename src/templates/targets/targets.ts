@@ -18,7 +18,7 @@ import {Panic} from "@recon/Panic.sol";
 
 import {SelectorStorage} from "../SelectorStorage.sol";
 
-{{#if path}}import "{{path}}";{{/if}}
+{{#if path}}{{#unless isLegacy}}import "{{path}}";{{/unless}}{{/if}}
 {{#each extraImports}}
 import { {{this.name}} } from "{{this.path}}";
 {{/each}}
