@@ -12,11 +12,12 @@ import {TargetFunctions} from "./TargetFunctions.sol";
 {{#if hasLegacy}}
 import {BytecodeDeployer} from "./helpers/BytecodeDeployer.sol";
 import {LegacyBytecodes} from "./helpers/LegacyBytecodes.sol";
+import {LegacySafeCall} from "./helpers/LegacySafeCall.sol";
 {{/if}}
 
 // echidna . --contract {{cryticTesterName}} --config echidna{{#if suiteNameSuffix}}{{suiteNameSuffix}}{{/if}}.yaml --format text --workers 16 --test-limit 1000000
 // medusa fuzz
-contract {{cryticTesterName}} is TargetFunctions, CryticAsserts{{#if hasLegacy}}, BytecodeDeployer{{/if}} {
+contract {{cryticTesterName}} is TargetFunctions, CryticAsserts{{#if hasLegacy}}, BytecodeDeployer, LegacySafeCall{{/if}} {
     constructor() payable {
         setup();
     }

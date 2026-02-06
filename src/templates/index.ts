@@ -17,6 +17,9 @@ import { bytecodeDeployerTemplate } from "./bytecode-deployer";
 import { legacyBytecodesTemplate } from "./legacy-bytecodes";
 import { legacyScriptContent } from "./legacy-script";
 import { makefileTemplate } from "./makefile";
+import { legacyMathTemplate } from "./legacy-math";
+import { overflowDetectorTemplate } from "./overflow-detector";
+import { legacySafeCallTemplate } from "./legacy-safe-call";
 
 export {
   echidnaConfigTemplate,
@@ -38,4 +41,7 @@ export {
   legacyBytecodesTemplate,
   legacyScriptContent,
   makefileTemplate,
+  legacyMathTemplate,
+  overflowDetectorTemplate,
+  legacySafeCallTemplate,
 };

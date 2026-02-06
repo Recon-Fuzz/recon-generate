@@ -12,9 +12,12 @@ import "forge-std/console2.sol";
 
 import {Test} from "forge-std/Test.sol";
 import {TargetFunctions} from "./TargetFunctions.sol";
+{{#if hasLegacy}}
+import {LegacySafeCall} from "./helpers/LegacySafeCall.sol";
+{{/if}}
 
 // forge test --match-contract CryticToFoundry -vv
-contract {{cryticToFoundryName}} is Test, TargetFunctions, FoundryAsserts {
+contract {{cryticToFoundryName}} is Test, TargetFunctions, FoundryAsserts{{#if hasLegacy}}, LegacySafeCall{{/if}} {
     function setUp() public {
         setup();
 
