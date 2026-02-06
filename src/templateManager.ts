@@ -42,6 +42,7 @@ export class TemplateManager {
       list.push(
         path.join(suiteRel, "helpers/BytecodeDeployer.sol"),
         path.join(suiteRel, "helpers/LegacyBytecodes.sol"),
+        "script/generate-legacy-bytecodes.sh",
         "Makefile",
       );
     }

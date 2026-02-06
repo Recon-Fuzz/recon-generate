@@ -809,6 +809,11 @@ export class ReconGenerator {
                 const interfacePath = await this.generateInterface(c.name, c.jsonPath, config);
                 if (interfacePath) {
                     c.interfacePath = interfacePath;
+                } else {
+                    // Interface generation failed — fall back to non-legacy treatment
+                    // to avoid broken imports (import from "undefined")
+                    c.isLegacy = false;
+                    console.warn(`[recon-generate] Warning: falling back to direct import for ${c.name} (interface generation failed)`);
                 }
             }
         }

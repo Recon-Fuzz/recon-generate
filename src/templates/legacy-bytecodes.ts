@@ -1,4 +1,5 @@
-export const legacyBytecodesTemplate = `// AUTO-GENERATED placeholder — will be overwritten by ./script/generate-legacy-bytecodes.sh
+export const legacyBytecodesTemplate = `// SPDX-License-Identifier: GPL-2.0
+// AUTO-GENERATED placeholder — will be overwritten by ./script/generate-legacy-bytecodes.sh
 // Run: make build (or: forge build --skip test --skip script && ./script/generate-legacy-bytecodes.sh)
 pragma solidity ^0.8.0;
 
