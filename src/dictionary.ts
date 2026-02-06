@@ -11,7 +11,7 @@ import {
     Identifier,
     MemberAccess,
 } from 'solc-typed-ast';
-import { getDefinitions, loadLatestBuildInfo } from './utils';
+import { getDefinitions, getFoundryConfig, loadLatestBuildInfo } from './utils';
 
 interface ConstructorParam {
     name: string;
@@ -191,7 +191,8 @@ export const runDictionary = async (
 
     log(`[recon-generate] Loading build-info from ${foundryRoot}`);
 
-    const { sourceUnits } = await loadLatestBuildInfo(foundryRoot);
+    const foundryConfig = await getFoundryConfig(foundryRoot);
+    const { sourceUnits } = await loadLatestBuildInfo(foundryRoot, foundryConfig.out || 'out');
     if (!sourceUnits || sourceUnits.length === 0) {
         throw new Error('No source units were produced from the build; cannot generate dictionary.');
     }

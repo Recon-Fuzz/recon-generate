@@ -1,9 +1,10 @@
-import handlebars from 'handlebars';
-import { registerHelpers } from '../handlebars-helpers';
+import handlebars from "handlebars";
+import { registerHelpers } from "../handlebars-helpers";
 
 registerHelpers(handlebars);
 
-export const targetsTemplate = handlebars.compile(`// SPDX-License-Identifier: GPL-2.0
+export const targetsTemplate = handlebars.compile(
+  `// SPDX-License-Identifier: GPL-2.0
 pragma solidity ^0.8.0;
 
 import {BaseTargetFunctions} from "@chimera/BaseTargetFunctions.sol";
@@ -14,6 +15,8 @@ import {vm} from "@chimera/Hevm.sol";
 
 // Helpers
 import {Panic} from "@recon/Panic.sol";
+
+import {SelectorStorage} from "../SelectorStorage.sol";
 
 {{#if path}}import "{{path}}";{{/if}}
 {{#each extraImports}}
@@ -31,4 +34,6 @@ abstract contract {{pascal contractName}}Targets is
 {{#each functions}}
 {{functionDefinition this}}
 {{/each}}
-}`, { noEscape: true });
+}`,
+  { noEscape: true }
+);

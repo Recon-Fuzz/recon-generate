@@ -17,7 +17,7 @@ import {
   FunctionVisibility
 } from 'solc-typed-ast';
 
-import { getDefinitions, getSignature } from './utils';
+import { getDefinitions, getSignature, getFoundryConfig } from './utils';
 import { CallTreeData } from './types';
 import { buildCallTree, CallTreeBuilderContext } from './analyzer/call-tree-builder';
 import { buildAndEmitCFG, getCoverageSummary } from './cfg';
@@ -46,8 +46,8 @@ function findFoundryProject(startDir: string = process.cwd()): string | null {
   return null;
 }
 
-function findBuildInfo(projectDir: string): string | null {
-  const buildInfoDir = path.join(projectDir, 'out', 'build-info');
+function findBuildInfo(projectDir: string, outDir: string = 'out'): string | null {
+  const buildInfoDir = path.join(projectDir, outDir, 'build-info');
   if (!fs.existsSync(buildInfoDir)) return null;
   
   const files = fs.readdirSync(buildInfoDir).filter(f => f.endsWith('.json'));
@@ -158,15 +158,18 @@ export async function runSourcemap(foundryRoot: string, options: SourcemapOption
     console.log(`[VERBOSE] Output dir: ${outputDir}`);
   }
   
+  const foundryConfig = await getFoundryConfig(projectDir);
+  const forgeOutDir = foundryConfig.out || 'out';
+
   console.log(`📁 Project: ${projectDir}`);
   console.log(`📂 Output:  ${outputDir}`);
-  
+
   const startTime = Date.now();
-  
+
   // Find build info
-  const buildInfoPath = findBuildInfo(projectDir);
+  const buildInfoPath = findBuildInfo(projectDir, forgeOutDir);
   if (!buildInfoPath) {
-    throw new Error(`No build-info found in ${projectDir}/out/build-info/. Run "forge build" first to generate build artifacts.`);
+    throw new Error(`No build-info found in ${projectDir}/${forgeOutDir}/build-info/. Run "forge build" first to generate build artifacts.`);
   }
   
   console.log(`📂 Found build-info: ${path.basename(buildInfoPath)}`);

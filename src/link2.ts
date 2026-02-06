@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import yaml from 'yaml';
-import { getEnvPath } from './utils';
+import { getEnvPath, getFoundryConfig } from './utils';
 
 const generateHexAddress = (index: number): string => {
     return `0xf${(index + 1).toString().padStart(2, '0')}`;
@@ -89,7 +89,8 @@ const runForgeBuild = async (cwd: string, verbose: boolean = false): Promise<Bui
     });
 
     // Find and read the most recent build-info JSON file
-    const buildInfoDir = path.join(cwd, 'out', 'build-info');
+    const foundryConfig = await getFoundryConfig(cwd);
+    const buildInfoDir = path.join(cwd, foundryConfig.out, 'build-info');
     if (verbose) {
         console.log(`[VERBOSE] Looking for build-info files in: ${buildInfoDir}`);
     }

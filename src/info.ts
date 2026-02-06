@@ -22,7 +22,7 @@ import {
     UserDefinedTypeName,
     VariableDeclaration,
 } from 'solc-typed-ast';
-import { getDefinitions, isStateVarAssignment, getStateVarAssignment, getLines, highLevelCall, loadLatestBuildInfo, toSource } from './utils';
+import { getDefinitions, isStateVarAssignment, getStateVarAssignment, getFoundryConfig, getLines, highLevelCall, loadLatestBuildInfo, toSource } from './utils';
 import { findZ3Solutions, cleanupZ3, setZ3Silent } from './z3Solver';
 import { buildCallTree, CallTreeBuilderContext } from './analyzer/call-tree-builder';
 import { CallTree } from './types';
@@ -1138,7 +1138,8 @@ export const runInfo = async (
         setZ3Silent(true);
     }
 
-    const { sourceUnits, buildOutput } = await loadLatestBuildInfo(foundryRoot);
+    const foundryConfig = await getFoundryConfig(foundryRoot);
+    const { sourceUnits, buildOutput } = await loadLatestBuildInfo(foundryRoot, foundryConfig.out || 'out');
     if (!sourceUnits || sourceUnits.length === 0) {
         throw new Error('No source units were produced from the build; cannot generate info.');
     }
