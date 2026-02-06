@@ -17,8 +17,7 @@ import { bytecodeDeployerTemplate } from "./bytecode-deployer";
 import { legacyBytecodesTemplate } from "./legacy-bytecodes";
 import { legacyScriptContent } from "./legacy-script";
 import { makefileTemplate } from "./makefile";
-import { legacyMathTemplate } from "./legacy-math";
-import { overflowDetectorTemplate } from "./overflow-detector";
+import { uncheckedMathTemplate } from "./unchecked-math";
 import { legacySafeCallTemplate } from "./legacy-safe-call";
 
 export {
@@ -41,7 +40,6 @@ export {
   legacyBytecodesTemplate,
   legacyScriptContent,
   makefileTemplate,
-  legacyMathTemplate,
-  overflowDetectorTemplate,
+  uncheckedMathTemplate,
   legacySafeCallTemplate,
 };

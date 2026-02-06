@@ -1,9 +1,39 @@
 export const legacySafeCallTemplate = `// SPDX-License-Identifier: GPL-2.0
 pragma solidity ^0.8.0;
 
-/// @dev Enhanced low-level calling for pre-0.8 contracts with gas tracking and error decoding.
-/// Pre-0.8 assert() uses the INVALID opcode (0xFE) which consumes all remaining gas.
-/// Pre-0.8 reverts may not include error strings depending on compiler settings.
+/// @title LegacySafeCall — Detect pre-0.8 assert() failures vs require() reverts
+///
+/// @notice WHY THIS EXISTS:
+/// Pre-0.8 assert() compiles to the INVALID opcode (0xFE), which:
+///   1. Consumes ALL remaining gas (no refund)
+///   2. Returns EMPTY revert data (no error message)
+///
+/// Pre-0.8 require() compiles to REVERT, which:
+///   1. Refunds remaining gas
+///   2. May include an Error(string) message
+///
+/// With normal try/catch, both look the same — you can't tell them apart.
+/// This matters for security: assert() means the contract's OWN invariant
+/// was violated (critical finding), while require() is normal input validation.
+///
+/// @dev Usage in TargetFunctions.sol:
+///
+///   // Instead of: try pair.swap(a, b, to, "") { ... } catch { ... }
+///   // Use _legacyCall when you need to distinguish assert from require:
+///
+///   uint256 gasBefore = gasleft();
+///   LegacyCallResult memory result = _legacyCall(
+///       address(pair),
+///       abi.encodeCall(pair.swap, (a, b, to, ""))
+///   );
+///
+///   if (!result.success) {
+///       if (_isLegacyAssert(result, gasBefore)) {
+///           // Contract's own invariant failed — CRITICAL finding
+///           t(false, "assert() triggered: internal invariant violated");
+///       }
+///       // else: normal require(), expected behavior
+///   }
 abstract contract LegacySafeCall {
     struct LegacyCallResult {
         bool success;
@@ -11,7 +41,7 @@ abstract contract LegacySafeCall {
         uint256 gasUsed;
     }
 
-    /// @dev Call a legacy contract, tracking gas usage and capturing return data.
+    /// @dev Call a legacy contract, tracking gas to detect assert() vs require().
     function _legacyCall(address target, bytes memory data) internal returns (LegacyCallResult memory result) {
         uint256 gasBefore = gasleft();
         (result.success, result.returnData) = target.call(data);
@@ -25,39 +55,9 @@ abstract contract LegacySafeCall {
         result.gasUsed = gasBefore - gasleft();
     }
 
-    /// @dev Static-call a legacy contract (view functions).
-    function _legacyStaticCall(address target, bytes memory data) internal view returns (LegacyCallResult memory result) {
-        uint256 gasBefore = gasleft();
-        (result.success, result.returnData) = target.staticcall(data);
-        result.gasUsed = gasBefore - gasleft();
-    }
-
-    /// @dev Decode a revert reason from legacy contract return data.
-    /// Pre-0.8 contracts may return Error(string) or empty data.
-    function _decodeLegacyRevert(bytes memory returnData) internal pure returns (string memory reason) {
-        if (returnData.length == 0) {
-            return "LegacySafeCall: empty revert data";
-        }
-        // Standard Error(string) selector: 0x08c379a0
-        if (returnData.length >= 68) {
-            bytes4 selector;
-            assembly {
-                selector := mload(add(returnData, 0x20))
-            }
-            if (selector == 0x08c379a0) {
-                assembly {
-                    // Skip selector (4 bytes) — ABI-decode the string
-                    returnData := add(returnData, 4)
-                }
-                return abi.decode(returnData, (string));
-            }
-        }
-        return "LegacySafeCall: non-standard revert data";
-    }
-
-    /// @dev Heuristic: detect if a failed call was a pre-0.8 assert() (INVALID opcode).
-    /// INVALID consumes all remaining gas, so if gasUsed is very close to gasProvided
-    /// (within a small margin for call overhead), it was likely an assert().
+    /// @dev Heuristic: was this failure a pre-0.8 assert() (INVALID opcode)?
+    /// INVALID consumes all remaining gas and returns no data.
+    /// If gasUsed >= 98% of gasProvided and returnData is empty, it was likely assert().
     /// @param result The call result from _legacyCall.
     /// @param gasProvided The gasleft() value measured BEFORE the call.
     function _isLegacyAssert(LegacyCallResult memory result, uint256 gasProvided) internal pure returns (bool) {

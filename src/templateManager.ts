@@ -42,8 +42,7 @@ export class TemplateManager {
       list.push(
         path.join(suiteRel, "helpers/BytecodeDeployer.sol"),
         path.join(suiteRel, "helpers/LegacyBytecodes.sol"),
-        path.join(suiteRel, "helpers/LegacyMath.sol"),
-        path.join(suiteRel, "helpers/OverflowDetector.sol"),
+        path.join(suiteRel, "helpers/UncheckedMath.sol"),
         path.join(suiteRel, "helpers/LegacySafeCall.sol"),
         "script/generate-legacy-bytecodes.sh",
         "Makefile",
@@ -236,10 +235,8 @@ export class TemplateManager {
         templates.legacyBytecodesTemplate;
       files["script/generate-legacy-bytecodes.sh"] =
         templates.legacyScriptContent(suiteRel);
-      files[path.join(suiteRel, "helpers/LegacyMath.sol")] =
-        templates.legacyMathTemplate;
-      files[path.join(suiteRel, "helpers/OverflowDetector.sol")] =
-        templates.overflowDetectorTemplate;
+      files[path.join(suiteRel, "helpers/UncheckedMath.sol")] =
+        templates.uncheckedMathTemplate;
       files[path.join(suiteRel, "helpers/LegacySafeCall.sol")] =
         templates.legacySafeCallTemplate;
       files["Makefile"] = templates.makefileTemplate({
