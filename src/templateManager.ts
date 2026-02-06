@@ -3,6 +3,7 @@ import * as fs from 'fs/promises';
 import { pascal } from 'case';
 import * as templates from './templates';
 import { FunctionDefinitionParams, ContractMetadata } from './types';
+import { resolveExtraImports, SymbolsInfo } from './utils';
 
 export class TemplateManager {
     constructor(private foundryRoot: string, private suiteDir: string, private suiteNameSnake: string, private suiteNamePascal: string, private dynamicDeploy: Set<string> = new Set()) {}
@@ -64,6 +65,7 @@ export class TemplateManager {
         nonSeparatedFunctions: FunctionDefinitionParams[],
         separatedByContract: Record<string, FunctionDefinitionParams[]>,
         allContractNames: string[],
+        symbolsInfo?: SymbolsInfo,
     ): Promise<void> {
 
         const contractsForSetup = enabledContracts.map(contract => ({ ...contract, isDynamic: this.dynamicDeploy.has(contract.name) }));
@@ -92,17 +94,23 @@ export class TemplateManager {
                 contracts: allContractNames,
                 dynamicContracts,
             }),
-            [path.join(suiteTargetsDir, 'AdminTargets.sol')]: templates.adminTargetsTemplate({ functions: adminFunctions }),
+            [path.join(suiteTargetsDir, 'AdminTargets.sol')]: templates.adminTargetsTemplate({
+                functions: adminFunctions,
+                extraImports: symbolsInfo ? resolveExtraImports([], adminFunctions, symbolsInfo) : [],
+            }),
             [path.join(suiteTargetsDir, 'DoomsdayTargets.sol')]: templates.doomsdayTargetsTemplate({}),
             [path.join(suiteTargetsDir, 'ManagersTargets.sol')]: templates.managersTargetsTemplate({}),
         };
 
         for (const [contractName, functions] of Object.entries(separatedByContract)) {
             const targetPath = path.join(suiteTargetsDir, `${pascal(contractName)}Targets.sol`);
+            const contractPath = functions.length > 0 ? functions[0].contractPath : '';
+            const importedPaths = contractPath ? [contractPath] : [];
             files[targetPath] = templates.targetsTemplate({
                 contractName,
-                path: functions.length > 0 ? functions[0].contractPath : '',
+                path: contractPath,
                 functions,
+                extraImports: symbolsInfo ? resolveExtraImports(importedPaths, functions, symbolsInfo) : [],
             });
         }
 

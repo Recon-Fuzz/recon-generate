@@ -16,6 +16,9 @@ import {vm} from "@chimera/Hevm.sol";
 import {Panic} from "@recon/Panic.sol";
 
 {{#if path}}import "{{path}}";{{/if}}
+{{#each extraImports}}
+import "{{this}}";
+{{/each}}
 
 abstract contract {{pascal contractName}}Targets is
     BaseTargetFunctions,

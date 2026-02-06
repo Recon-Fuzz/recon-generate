@@ -5,8 +5,8 @@ import AbiToMock from 'abi-to-mock';
 import parser from '@solidity-parser/parser';
 import { TemplateManager } from './templateManager';
 import { buildCoverageMap, collectFunctions } from './processor';
-import { Actor, ContractMetadata, Mode, ReconConfigContract, ReconConfigFunction } from './types';
-import { fileExists, getEnvPath, loadLatestBuildInfo } from './utils';
+import { Actor, ContractMetadata, FoundryConfig, Mode, ReconConfigContract, ReconConfigFunction } from './types';
+import { fileExists, getEnvPath, getFoundryConfig, loadLatestBuildInfo, buildExportedSymbolsMap, SymbolsInfo } from './utils';
 import { SourceUnit } from 'solc-typed-ast';
 import { buildInputParamsMap } from './inputParams';
 
@@ -31,6 +31,7 @@ export interface GeneratorOptions {
     suiteNamePascal: string;
     coverage?: boolean;
     params?: boolean;
+    foundryConfig?: FoundryConfig;
 }
 
 export class ReconGenerator {
@@ -38,8 +39,21 @@ export class ReconGenerator {
     private allowedMockNames: Set<string> = new Set();
     private contractKindCache: Map<string, Map<string, 'contract' | 'interface' | 'library' | 'unknown'>> = new Map();
     private abstractContractCache: Map<string, Map<string, boolean>> = new Map();
+    private _foundryConfig?: FoundryConfig;
 
-    constructor(private foundryRoot: string, private options: GeneratorOptions) { }
+    constructor(private foundryRoot: string, private options: GeneratorOptions) {
+        if (options.foundryConfig) {
+            this._foundryConfig = options.foundryConfig;
+        }
+    }
+
+    private async getConfig(): Promise<FoundryConfig> {
+        if (!this._foundryConfig) {
+            this._foundryConfig = await getFoundryConfig(this.foundryRoot);
+            this.logDebug('Resolved foundry config', this._foundryConfig);
+        }
+        return this._foundryConfig;
+    }
 
     private logDebug(message: string, obj?: any) {
         if (!this.options.debug) return;
@@ -90,7 +104,10 @@ export class ReconGenerator {
             return;
         }
         await this.ensureReconFolder();
-        const skipArg = '--skip */test/** */tests/** */script/** */scripts/** */contracts/test/**';
+        const config = await this.getConfig();
+        const skipDirs = new Set([config.test, config.script]);
+        const skipGlobs = Array.from(skipDirs).map(d => `*/${d}/**`);
+        const skipArg = skipGlobs.length > 0 ? `--skip ${skipGlobs.join(' ')}` : '';
         const cmd = `forge build --build-info ${skipArg} --out .recon/out`.replace(/\s+/g, ' ').trim();
         await this.runCmd(cmd, this.foundryRoot);
     }
@@ -112,6 +129,16 @@ export class ReconGenerator {
     }
 
     private async updateRemappings() {
+        const config = await this.getConfig();
+
+        // If foundry config already has @chimera and @recon remappings, skip file manipulation
+        const hasChimera = config.remappings.some(r => r.startsWith('@chimera'));
+        const hasRecon = config.remappings.some(r => r.startsWith('@recon'));
+        if (hasChimera && hasRecon) {
+            this.logDebug('Remappings for @chimera and @recon already present in foundry config, skipping remappings.txt update');
+            return;
+        }
+
         const remappingsPath = path.join(this.foundryRoot, 'remappings.txt');
         if (!(await fileExists(remappingsPath))) {
             await this.runCmd('forge remappings > remappings.txt', this.foundryRoot);
@@ -126,8 +153,8 @@ export class ReconGenerator {
             .map(line => line.trim())
             .filter(line => line && !line.startsWith('@chimera') && !line.startsWith('@recon'));
 
-        remappings.push(chimeraMapping);
-        remappings.push(setupToolsMapping);
+        if (!hasChimera) remappings.push(chimeraMapping);
+        if (!hasRecon) remappings.push(setupToolsMapping);
 
         await fs.writeFile(remappingsPath, remappings.join('\n'));
     }
@@ -249,6 +276,7 @@ export class ReconGenerator {
     private async findSourceContracts(): Promise<ContractMetadata[]> {
         const contracts: ContractMetadata[] = [];
         const outDir = this.outDir();
+        const config = await this.getConfig();
         try {
             if (!(await fileExists(outDir))) {
                 throw new Error(`Compiled output not found at ${outDir}. Please ensure forge build runs successfully (we attempt it automatically).`);
@@ -284,13 +312,11 @@ export class ReconGenerator {
                                 const relSourcePath = path.relative(this.foundryRoot, absSourcePath).replace(/\\/g, '/').toLowerCase();
 
                                 const skipPrefixes = [
-                                    'test/',
-                                    'tests/',
-                                    'script/',
-                                    'scripts/',
-                                    'contracts/test/',
-                                    'contracts/tests/',
-                                    'lib/',
+                                    ...new Set([
+                                        `${config.test}/`,
+                                        `${config.script}/`,
+                                        ...config.libs.map(l => `${l}/`),
+                                    ]),
                                 ];
 
                                 // Check if contract is explicitly included or mocked - if so, don't filter by kind
@@ -475,7 +501,8 @@ export class ReconGenerator {
             return null;
         }
 
-        const tempSrc = path.join(this.foundryRoot, 'src', '__recon');
+        const config = await this.getConfig();
+        const tempSrc = path.join(this.foundryRoot, config.src, '__recon');
         await fs.mkdir(tempSrc, { recursive: true });
 
         for (const name of this.options.mocks) {
@@ -604,22 +631,22 @@ export class ReconGenerator {
             await this.ensureBuild(); // first build to get ABIs
         }
 
+        const config = await this.getConfig();
+
         let sourceUnits: SourceUnit[] = [];
+        let symbolsInfo: SymbolsInfo = { byFile: new Map(), definedIn: new Map() };
         try {
-            // Paths to skip - test and script directories
             const skipPatterns = [
-                'test/',
-                'tests/',
-                'script/',
-                'scripts/',
-                'contracts/test/',
-                'contracts/script/',
-                'contracts/scripts/',
-                'forge-std/'
+                `${config.test}/`,
+                `${config.script}/`,
+                ...config.libs.map(l => `${l}/`),
+                'forge-std/',
             ];
             const result = await loadLatestBuildInfo(this.foundryRoot, '.recon/out', skipPatterns);
             sourceUnits = result.sourceUnits;
+            symbolsInfo = buildExportedSymbolsMap(result.buildOutput);
             this.logDebug('Loaded source units', { count: sourceUnits.length });
+            this.logDebug('Built symbol maps', { files: symbolsInfo.byFile.size, symbols: symbolsInfo.definedIn.size });
         } catch (e) {
             this.logDebug('Failed to load build info', { error: String(e) });
         }
@@ -745,6 +772,7 @@ export class ReconGenerator {
             collected.nonSeparatedFunctions,
             collected.separatedByContract,
             collected.allContractNames,
+            symbolsInfo,
         );
     }
 

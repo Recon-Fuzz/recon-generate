@@ -114,3 +114,12 @@ export type CallTreeData = {
   function: FunctionDefinition;
   callTree: CallTree;
 }
+
+export interface FoundryConfig {
+    src: string;
+    test: string;
+    script: string;
+    out: string;
+    libs: string[];
+    remappings: string[];
+}

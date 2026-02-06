@@ -14,6 +14,9 @@ import {vm} from "@chimera/Hevm.sol";
 
 // Helpers
 import {Panic} from "@recon/Panic.sol";
+{{#each extraImports}}
+import "{{this}}";
+{{/each}}
 
 abstract contract AdminTargets is
     BaseTargetFunctions,

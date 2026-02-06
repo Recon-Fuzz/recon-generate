@@ -7,7 +7,7 @@ import { WakeGenerator } from './wakeGenerator';
 import { runCoverage } from './coverage';
 import { runPaths } from './pathsGenerator';
 import { runInfo } from './info';
-import { fileExists, getFoundryConfigPath, getTestFolder } from './utils';
+import { fileExists, getFoundryConfig, getFoundryConfigPath } from './utils';
 import { runLink } from './link';
 import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
@@ -343,8 +343,10 @@ async function main() {
         .action(async opts => {
             const workspaceRoot = process.cwd();
 
-            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
-            const foundryRoot = path.dirname(foundryConfig);
+            const foundryConfigPath = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfigPath);
+
+            const forgeConfig = await getFoundryConfig(foundryRoot);
 
             const includeFilter = parseFilter(opts.include);
             const excludeFilter = parseFilter(opts.exclude);
@@ -366,7 +368,7 @@ async function main() {
             const suitePascal = suiteRaw ? pascal(suiteRaw) : '';
             const suiteFolderName = suiteSnake ? `recon-${suiteSnake}` : 'recon';
 
-            const baseOut = opts.output ? String(opts.output) : await getTestFolder(foundryRoot);
+            const baseOut = opts.output ? String(opts.output) : forgeConfig.test;
             const baseOutPath = path.isAbsolute(baseOut) ? baseOut : path.join(foundryRoot, baseOut);
             const suiteDir = path.join(baseOutPath, suiteFolderName);
 
@@ -380,7 +382,7 @@ async function main() {
             const generator = new ReconGenerator(foundryRoot, {
                 suiteDir,
                 reconConfigPath: reconPath,
-                foundryConfigPath: foundryConfig,
+                foundryConfigPath: foundryConfigPath,
                 include: includeFilter,
                 exclude: excludeFilter,
                 admin: adminFilter ? adminFilter.functions : undefined,
@@ -393,6 +395,7 @@ async function main() {
                 suiteNamePascal: suitePascal,
                 coverage: !!opts.coverage,
                 params: !!opts.params,
+                foundryConfig: forgeConfig,
             });
 
             if (opts.list) {

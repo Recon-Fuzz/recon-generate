@@ -21,7 +21,8 @@ import {
     ErrorDefinition,
 } from 'solc-typed-ast';
 import sLoc from 'src-location';
-import { CallType } from './types';
+import { exec } from 'child_process';
+import { CallType, FunctionDefinitionParams, FoundryConfig, ParamDefinition } from './types';
 
 export async function fileExists(p: string): Promise<boolean> {
     try {
@@ -81,6 +82,42 @@ export async function getTestFolder(foundryRoot: string): Promise<string> {
     }
 
     return 'test';
+}
+
+export const FOUNDRY_CONFIG_DEFAULTS: FoundryConfig = {
+    src: 'src',
+    test: 'test',
+    script: 'script',
+    out: 'out',
+    libs: ['lib'],
+    remappings: [],
+};
+
+export function getFoundryConfig(foundryRoot: string): Promise<FoundryConfig> {
+    return new Promise((resolve) => {
+        exec('forge config --json', {
+            cwd: foundryRoot,
+            env: { ...process.env, PATH: getEnvPath() },
+        }, (err, stdout) => {
+            if (err) {
+                resolve({ ...FOUNDRY_CONFIG_DEFAULTS });
+                return;
+            }
+            try {
+                const raw = JSON.parse(stdout);
+                resolve({
+                    src: typeof raw.src === 'string' ? raw.src : FOUNDRY_CONFIG_DEFAULTS.src,
+                    test: typeof raw.test === 'string' ? raw.test : FOUNDRY_CONFIG_DEFAULTS.test,
+                    script: typeof raw.script === 'string' ? raw.script : FOUNDRY_CONFIG_DEFAULTS.script,
+                    out: typeof raw.out === 'string' ? raw.out : FOUNDRY_CONFIG_DEFAULTS.out,
+                    libs: Array.isArray(raw.libs) ? raw.libs.filter((l: unknown) => typeof l === 'string') : FOUNDRY_CONFIG_DEFAULTS.libs,
+                    remappings: Array.isArray(raw.remappings) ? raw.remappings.filter((r: unknown) => typeof r === 'string') : FOUNDRY_CONFIG_DEFAULTS.remappings,
+                });
+            } catch {
+                resolve({ ...FOUNDRY_CONFIG_DEFAULTS });
+            }
+        });
+    });
 }
 
 export function stripAnsiCodes(text: string): string {
@@ -537,3 +574,153 @@ export const loadLatestBuildInfo = async (
     const latestFile = files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0].path;
     return loadBuildInfoFromFile(latestFile, skipPatterns);
 };
+
+// --- Extra import resolution utilities ---
+
+const PRIMITIVE_TYPES = new Set([
+    'address', 'bool', 'string', 'bytes',
+    'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'uint256',
+    'int8', 'int16', 'int32', 'int64', 'int128', 'int256',
+    'bytes1', 'bytes2', 'bytes3', 'bytes4', 'bytes5', 'bytes6', 'bytes7', 'bytes8',
+    'bytes9', 'bytes10', 'bytes11', 'bytes12', 'bytes13', 'bytes14', 'bytes15', 'bytes16',
+    'bytes17', 'bytes18', 'bytes19', 'bytes20', 'bytes21', 'bytes22', 'bytes23', 'bytes24',
+    'bytes25', 'bytes26', 'bytes27', 'bytes28', 'bytes29', 'bytes30', 'bytes31', 'bytes32',
+]);
+
+/**
+ * Recursively walks parameter internalType fields and extracts referenced type names.
+ * For dotted types like "struct ISpoke.DynamicReserveConfig" → extracts "ISpoke"
+ * For "contract ISpoke" (no dot) → extracts "ISpoke"
+ * Skips primitives.
+ */
+export function collectReferencedTypeNames(params: ParamDefinition[]): Set<string> {
+    const names = new Set<string>();
+
+    const walk = (p: ParamDefinition) => {
+        if (p.components && p.components.length > 0) {
+            for (const c of p.components) {
+                walk(c);
+            }
+        }
+
+        const raw = p.internalType;
+        if (!raw) return;
+
+        // Strip prefix keywords: "struct ", "enum ", "contract "
+        let cleaned = raw.replace(/^(struct|enum|contract)\s+/, '').trim();
+
+        // Strip array suffixes like "[]" or "[5]"
+        cleaned = cleaned.replace(/(\[.*\])+$/, '');
+
+        if (!cleaned || PRIMITIVE_TYPES.has(cleaned)) return;
+
+        // If dotted, extract prefix (e.g., "ISpoke.DynamicReserveConfig" → "ISpoke")
+        const dotIdx = cleaned.indexOf('.');
+        if (dotIdx > 0) {
+            names.add(cleaned.substring(0, dotIdx));
+        } else {
+            // Standalone type name (e.g., "ISpoke" from "contract ISpoke")
+            names.add(cleaned);
+        }
+    };
+
+    for (const p of params) {
+        walk(p);
+    }
+    return names;
+}
+
+export interface SymbolsInfo {
+    byFile: Map<string, Set<string>>;
+    definedIn: Map<string, string>;
+}
+
+/**
+ * Builds maps of exported symbols per file and definition locations from the raw build output.
+ * - byFile: file path → set of exported symbol names
+ * - definedIn: symbol name → file path where it's actually defined (top-level definitions)
+ */
+export function buildExportedSymbolsMap(buildOutput: any): SymbolsInfo {
+    const byFile = new Map<string, Set<string>>();
+    const definedIn = new Map<string, string>();
+
+    if (!buildOutput?.sources) {
+        return { byFile, definedIn };
+    }
+
+    for (const [filePath, sourceData] of Object.entries(buildOutput.sources as Record<string, any>)) {
+        const ast = (sourceData as any)?.ast;
+        if (!ast) continue;
+
+        // Populate byFile from exportedSymbols
+        const exported = ast.exportedSymbols;
+        if (exported && typeof exported === 'object') {
+            const symbolSet = new Set<string>(Object.keys(exported));
+            byFile.set(filePath, symbolSet);
+        }
+
+        // Populate definedIn from top-level AST nodes
+        const nodes = ast.nodes;
+        if (Array.isArray(nodes)) {
+            for (const node of nodes) {
+                const nodeType = node?.nodeType;
+                if (
+                    nodeType === 'ContractDefinition' ||
+                    nodeType === 'StructDefinition' ||
+                    nodeType === 'EnumDefinition' ||
+                    nodeType === 'UserDefinedValueTypeDefinition'
+                ) {
+                    const name = node.name;
+                    if (name && typeof name === 'string') {
+                        definedIn.set(name, filePath);
+                    }
+                }
+            }
+        }
+    }
+
+    return { byFile, definedIn };
+}
+
+/**
+ * Given imported file paths, function definitions, and symbol maps, returns a list of
+ * extra import paths needed for types referenced in function parameters but not available
+ * through already-imported files.
+ */
+export function resolveExtraImports(
+    importedPaths: string[],
+    functions: FunctionDefinitionParams[],
+    symbolsInfo: SymbolsInfo,
+): string[] {
+    // Collect all referenced type names from all function inputs and outputs
+    const allParams: ParamDefinition[] = [];
+    for (const fn of functions) {
+        if (fn.abi.inputs) allParams.push(...fn.abi.inputs);
+        if (fn.abi.outputs) allParams.push(...fn.abi.outputs);
+    }
+    const referenced = collectReferencedTypeNames(allParams);
+    if (referenced.size === 0) return [];
+
+    // Collect available symbols from already-imported files
+    const available = new Set<string>();
+    for (const importPath of importedPaths) {
+        const symbols = symbolsInfo.byFile.get(importPath);
+        if (symbols) {
+            for (const s of symbols) {
+                available.add(s);
+            }
+        }
+    }
+
+    // For each referenced type not available, find its definition file
+    const extraPaths = new Set<string>();
+    for (const typeName of referenced) {
+        if (available.has(typeName)) continue;
+        const defFile = symbolsInfo.definedIn.get(typeName);
+        if (defFile) {
+            extraPaths.add(defFile);
+        }
+    }
+
+    return Array.from(extraPaths).sort();
+}
