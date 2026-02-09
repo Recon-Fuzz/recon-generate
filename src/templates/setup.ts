@@ -38,7 +38,11 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
 {{#each contracts}}
 {{#if this.isLegacy}}{{#if this.constructorParams.length}}        // Constructor: ({{#each this.constructorParams}}{{this.type}} {{this.name}}{{#unless @last}}, {{/unless}}{{/each}})
 {{/if}}        {{instanceName this.name}} = I{{this.name}}({{#if this.hasPayableFallback}}payable({{/if}}_deployLegacy("{{artifactKey this}}"{{#if this.constructorParams.length}}, abi.encode({{#each this.constructorParams}}{{defaultValue this.type}} /* {{this.name}} */{{#unless @last}}, {{/unless}}{{/each}}){{/if}}){{#if this.hasPayableFallback}}){{/if}});
-{{else}}        {{instanceName this.name}} = new {{this.name}}(); // TODO: Add parameters here
+{{else}}{{#if this.constructorParams.length}}        // Constructor: ({{#each this.constructorParams}}{{this.type}} {{this.name}}{{#unless @last}}, {{/unless}}{{/each}})
+{{#if (hasTupleParam this.constructorParams)}}        // {{instanceName this.name}} = new {{this.name}}(...); // TODO: has struct param, fill in manually
+{{else}}        {{instanceName this.name}} = new {{this.name}}({{#each this.constructorParams}}{{defaultValue this.type}} /* {{this.name}} */{{#unless @last}}, {{/unless}}{{/each}});
+{{/if}}{{else}}        {{instanceName this.name}} = new {{this.name}}();
+{{/if}}
 {{/if}}
 {{#if this.isDynamic}}        {{instanceName this.name}}_s.push(address({{instanceName this.name}}));
 {{/if}}

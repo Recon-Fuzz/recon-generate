@@ -136,7 +136,15 @@ export function registerHelpers(handlebars: typeof Handlebars) {
     if (type === 'bool') return 'false';
     if (type === 'string') return '""';
     if (type === 'bytes') return 'bytes("")';
+    if (type.startsWith('bytes')) return 'bytes32(0)'; // bytes1..bytes32
+    if (type.endsWith('[]')) return 'new ' + type.replace('[]', '') + '[](0)'; // dynamic arrays
     return 'address(0)';
+  });
+
+  // Check if any constructor param is a tuple (struct) — these can't have auto-generated defaults
+  handlebars.registerHelper("hasTupleParam", function (params: { type: string }[]): boolean {
+    if (!params) return false;
+    return params.some(p => p.type === 'tuple' || p.type.startsWith('tuple'));
   });
 
   // Selector constant name: CONTRACT_FUNCTION or CONTRACT_FUNCTION_0 for overloads
