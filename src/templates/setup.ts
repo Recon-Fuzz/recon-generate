@@ -1,9 +1,10 @@
-import handlebars from 'handlebars';
-import { registerHelpers } from './handlebars-helpers';
+import handlebars from "handlebars";
+import { registerHelpers } from "./handlebars-helpers";
 
 registerHelpers(handlebars);
 
-export const setupTemplate = handlebars.compile(`// SPDX-License-Identifier: GPL-2.0
+export const setupTemplate = handlebars.compile(
+  `// SPDX-License-Identifier: GPL-2.0
 pragma solidity ^0.8.0;
 
 // Chimera deps
@@ -29,7 +30,7 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
     address[] {{instanceName this.name}}_s;
     {{/if}}
 {{/each}}
-    
+
     /// === Setup === ///
     /// This contains all calls to be performed in the tester constructor, both for Echidna and Foundry
     function setup() internal virtual override {
@@ -53,15 +54,19 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
 
     /// === MODIFIERS === ///
     /// Prank admin and actor
-    
+
     modifier asAdmin {
-        vm.prank(address(this));
+        vm.startPrank(address(this));
         _;
+        vm.stopPrank();
     }
 
     modifier asActor {
-        vm.prank(address(_getActor()));
+        vm.startPrank(address(_getActor()));
         _;
+        vm.stopPrank();
     }
 }
-`, { noEscape: true });
+`,
+  { noEscape: true }
+);
