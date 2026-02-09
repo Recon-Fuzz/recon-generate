@@ -45,6 +45,8 @@ export type ContractMetadata = {
   separated?: boolean;
   isLegacy?: boolean;        // true if pragma <0.8
   interfacePath?: string;    // e.g. "src/interfaces/IContractName.sol"
+  hasPayableFallback?: boolean;  // true if receive/fallback is payable
+  constructorParams?: { name: string; type: string }[];  // constructor param info
 };
 
 export type FunctionConfig = {

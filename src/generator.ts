@@ -181,8 +181,13 @@ export class ReconGenerator {
 
             return path.relative(this.foundryRoot, interfaceFile).replace(/\\/g, '/');
         } catch (e) {
-            this.logDebug('cast interface failed', { contractName, error: String(e) });
-            console.warn(`[recon-generate] Warning: could not generate interface for ${contractName} (cast interface failed)`);
+            const errorStr = String(e);
+            this.logDebug('cast interface failed', { contractName, error: errorStr });
+            if (errorStr.includes('fallback') || errorStr.includes('direct import')) {
+                console.warn(`[recon-generate] Auto-excluding ${contractName}: fallback/direct import breaks compilation boundary. Use --exclude "${contractName}" to suppress.`);
+            } else {
+                console.warn(`[recon-generate] Warning: could not generate interface for ${contractName} (cast interface failed)`);
+            }
             return null;
         } finally {
             try { await fs.unlink(tmpAbiFile); } catch { /* ignore */ }
@@ -214,7 +219,7 @@ export class ReconGenerator {
         if (await fileExists(chimeraPath)) {
             return;
         }
-        await this.runCmd('forge install Recon-Fuzz/chimera', this.foundryRoot);
+        await this.runCmd('forge install Recon-Fuzz/chimera --no-git', this.foundryRoot);
     }
 
     private async installSetupHelpers() {
@@ -222,7 +227,7 @@ export class ReconGenerator {
         if (await fileExists(setupPath)) {
             return;
         }
-        await this.runCmd('forge install Recon-Fuzz/setup-helpers', this.foundryRoot);
+        await this.runCmd('forge install Recon-Fuzz/setup-helpers --no-git', this.foundryRoot);
     }
 
     private async updateRemappings() {
@@ -456,6 +461,19 @@ export class ReconGenerator {
                                     this.logDebug('Detected pre-0.8 contract', { contractName: String(contractName), sourcePath });
                                 }
 
+                                // Detect payable fallback/receive
+                                const hasPayableFallback = json.abi.some(
+                                    (entry: any) => (entry.type === 'receive' || entry.type === 'fallback')
+                                        && entry.stateMutability === 'payable'
+                                );
+
+                                // Extract constructor params from ABI
+                                const ctorAbi = json.abi.find((entry: any) => entry.type === 'constructor');
+                                const constructorParams = ctorAbi?.inputs?.map((input: any) => ({
+                                    name: input.name || 'arg',
+                                    type: input.type || 'address',
+                                })) || [];
+
                                 contracts.push({
                                     path: displayedPath,
                                     name: contractName as string,
@@ -464,6 +482,8 @@ export class ReconGenerator {
                                     enabled: true,
                                     separated: true,
                                     isLegacy,
+                                    hasPayableFallback,
+                                    constructorParams,
                                 });
                             }
                         }
@@ -471,6 +491,24 @@ export class ReconGenerator {
                 }
             }
             this.logDebug('Discovered contracts', contracts.map(c => ({ name: c.name, jsonPath: c.jsonPath, path: c.path })));
+
+            // Warn about artifact filename collisions (deployCode uses basename)
+            const byBasename = new Map<string, ContractMetadata[]>();
+            for (const c of contracts) {
+                const basename = c.path.split('/').pop() || c.path;
+                const list = byBasename.get(basename) || [];
+                list.push(c);
+                byBasename.set(basename, list);
+            }
+            for (const [basename, list] of byBasename) {
+                if (list.length > 1) {
+                    const paths = list.map(c => c.path).join(', ');
+                    console.warn(
+                        `[recon-generate] WARNING: Artifact collision — "${basename}" found in multiple locations: ${paths}. ` +
+                        `Foundry's deployCode() will fail. Rename one of the source files to a unique filename.`
+                    );
+                }
+            }
         } catch (e) {
             throw new Error(`Failed to read compiled contracts at ${outDir}: ${e}`);
         }
@@ -810,23 +848,24 @@ export class ReconGenerator {
                 if (interfacePath) {
                     c.interfacePath = interfacePath;
                 } else {
-                    // Interface generation failed — fall back to non-legacy treatment
-                    // to avoid broken imports (import from "undefined")
-                    c.isLegacy = false;
-                    console.warn(`[recon-generate] Warning: falling back to direct import for ${c.name} (interface generation failed)`);
+                    // Interface generation failed — fully exclude instead of broken fallback
+                    c.enabled = false;
+                    console.warn(`[recon-generate] Excluding ${c.name} from harness (interface generation failed)`);
                 }
             }
         }
-        const hasLegacy = legacyContracts.length > 0;
+        // Filter out contracts disabled by failed interface generation
+        const finalContracts = filteredContracts.filter(c => c.enabled);
+        const hasLegacy = legacyContracts.some(c => c.enabled);
 
-        const reconConfig = await this.loadReconConfig(filteredContracts);
+        const reconConfig = await this.loadReconConfig(finalContracts);
 
         if (this.options.coverage) {
             if (!sourceUnits || sourceUnits.length === 0) {
                 console.warn('Coverage requested but no source units were available; skipping coverage file.');
             } else {
                 const contractFunctions = new Map<string, Set<string>>();
-                for (const contract of filteredContracts) {
+                for (const contract of finalContracts) {
                     const cfg = reconConfig[contract.jsonPath];
                     if (!cfg || cfg.enabled === false) {
                         continue;
@@ -859,7 +898,7 @@ export class ReconGenerator {
             }
         }
 
-        const collected = collectFunctions(filteredContracts, reconConfig);
+        const collected = collectFunctions(finalContracts, reconConfig);
 
         if (this.options.params) {
             if (!sourceUnits || sourceUnits.length === 0) {
@@ -897,6 +936,7 @@ export class ReconGenerator {
             collected.separatedByContract,
             collected.allContractNames,
             symbolsInfo,
+            config,
         );
 
         // Auto-run generate-legacy-bytecodes.sh if legacy contracts were detected

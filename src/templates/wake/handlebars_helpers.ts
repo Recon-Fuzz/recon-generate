@@ -2,15 +2,27 @@ import { pascal, snake, camel } from "case";
 import Handlebars from "handlebars";
 import { Actor, Mode } from '../../types'; // Keeping types for Actor/Mode
 
+const SOLIDITY_RESERVED = new Set([
+    'memory', 'storage', 'calldata', 'returns', 'address', 'mapping',
+    'event', 'error', 'revert', 'require', 'assert', 'type', 'immutable',
+    'abstract', 'virtual', 'override', 'constructor', 'receive', 'fallback',
+    'function', 'modifier', 'setup', 'block', 'msg', 'tx', 'abi',
+    'bytes', 'string', 'delete', 'new', 'return', 'throw', 'var',
+]);
+
 /**
  * Returns a safe instance name for a contract.
  * If camelCase(name) equals the original name (e.g., "fB" -> "fB"),
  * prefix with "_" to avoid type/variable name collision.
+ * Also detects Solidity keyword collisions and appends "Contract".
  */
 function safeInstanceName(name: string): string {
     const camelName = camel(name);
     if (camelName === name) {
         return `_${camelName}`;
+    }
+    if (SOLIDITY_RESERVED.has(camelName)) {
+        return `${camelName}Contract`;
     }
     return camelName;
 }

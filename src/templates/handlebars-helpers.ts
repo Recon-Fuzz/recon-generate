@@ -14,15 +14,27 @@ function capitalizeFirstLetter(string: string) {
   return string.charAt(0).toUpperCase() + string.slice(1);
 }
 
+const SOLIDITY_RESERVED = new Set([
+  'memory', 'storage', 'calldata', 'returns', 'address', 'mapping',
+  'event', 'error', 'revert', 'require', 'assert', 'type', 'immutable',
+  'abstract', 'virtual', 'override', 'constructor', 'receive', 'fallback',
+  'function', 'modifier', 'setup', 'block', 'msg', 'tx', 'abi',
+  'bytes', 'string', 'delete', 'new', 'return', 'throw', 'var',
+]);
+
 /**
  * Returns a safe instance name for a contract.
  * If camelCase(name) equals the original name (e.g., "fB" -> "fB"),
  * prefix with "_" to avoid type/variable name collision.
+ * Also detects Solidity keyword collisions and appends "Contract".
  */
 function safeInstanceName(name: string): string {
   const camelName = camel(name);
   if (camelName === name) {
     return `_${camelName}`;
+  }
+  if (SOLIDITY_RESERVED.has(camelName)) {
+    return `${camelName}Contract`;
   }
   return camelName;
 }
@@ -115,6 +127,16 @@ export function registerHelpers(handlebars: typeof Handlebars) {
   handlebars.registerHelper("artifactKey", function (contract: any): string {
     const filename = contract.path.split("/").pop();
     return `${filename}:${contract.name}`;
+  });
+
+  // Default value for a Solidity type (used in constructor arg TODOs)
+  handlebars.registerHelper("defaultValue", function (type: string): string {
+    if (type === 'address') return 'address(0)';
+    if (type.startsWith('uint') || type.startsWith('int')) return '0';
+    if (type === 'bool') return 'false';
+    if (type === 'string') return '""';
+    if (type === 'bytes') return 'bytes("")';
+    return 'address(0)';
   });
 
   // Selector constant name: CONTRACT_FUNCTION or CONTRACT_FUNCTION_0 for overloads

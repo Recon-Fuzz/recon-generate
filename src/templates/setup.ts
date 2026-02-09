@@ -36,7 +36,8 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
     /// This contains all calls to be performed in the tester constructor, both for Echidna and Foundry
     function setup() internal virtual override {
 {{#each contracts}}
-{{#if this.isLegacy}}        {{instanceName this.name}} = I{{this.name}}(_deployLegacy("{{artifactKey this}}")); // TODO: Add constructor args if needed
+{{#if this.isLegacy}}{{#if this.constructorParams.length}}        // Constructor: ({{#each this.constructorParams}}{{this.type}} {{this.name}}{{#unless @last}}, {{/unless}}{{/each}})
+{{/if}}        {{instanceName this.name}} = I{{this.name}}({{#if this.hasPayableFallback}}payable({{/if}}_deployLegacy("{{artifactKey this}}"{{#if this.constructorParams.length}}, abi.encode({{#each this.constructorParams}}{{defaultValue this.type}} /* {{this.name}} */{{#unless @last}}, {{/unless}}{{/each}}){{/if}}){{#if this.hasPayableFallback}}){{/if}});
 {{else}}        {{instanceName this.name}} = new {{this.name}}(); // TODO: Add parameters here
 {{/if}}
 {{#if this.isDynamic}}        {{instanceName this.name}}_s.push(address({{instanceName this.name}}));

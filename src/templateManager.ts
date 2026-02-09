@@ -2,7 +2,7 @@ import * as path from "path";
 import * as fs from "fs/promises";
 import { pascal } from "case";
 import * as templates from "./templates";
-import { FunctionDefinitionParams, ContractMetadata } from "./types";
+import { FunctionDefinitionParams, ContractMetadata, FoundryConfig } from "./types";
 import { resolveExtraImports, SymbolsInfo } from "./utils";
 
 export class TemplateManager {
@@ -102,11 +102,23 @@ export class TemplateManager {
     separatedByContract: Record<string, FunctionDefinitionParams[]>,
     allContractNames: string[],
     symbolsInfo?: SymbolsInfo,
+    config?: FoundryConfig,
   ): Promise<void> {
-    const contractsForSetup = enabledContracts.map((contract) => ({
+    const contractsForSetupRaw = enabledContracts.map((contract) => ({
       ...contract,
       isDynamic: this.dynamicDeploy.has(contract.name),
     }));
+
+    // Deduplicate by interface name for legacy contracts (multiple source files
+    // can produce the same I<Name> interface, causing duplicate imports/declarations)
+    const seenSetup = new Set<string>();
+    const contractsForSetup = contractsForSetupRaw.filter((c) => {
+      const key = c.isLegacy ? `I${c.name}` : c.name;
+      if (seenSetup.has(key)) return false;
+      seenSetup.add(key);
+      return true;
+    });
+
     const dynamicContracts = enabledContracts
       .filter((contract) => this.dynamicDeploy.has(contract.name))
       .map((c) => ({ name: c.name, path: c.path }));
@@ -160,7 +172,39 @@ export class TemplateManager {
     for (const [contractName, functions] of Object.entries(
       separatedByContract
     )) {
-      indexedSeparatedByContract[contractName] = addOverloadIndices(functions);
+      // Deduplicate by function signature (multiple source files can produce
+      // the same ABI entry for a single contract)
+      const seenSig = new Set<string>();
+      const deduped = functions.filter((fn) => {
+        const sig = `${fn.abi.name}(${fn.abi.inputs.map(i => i.type).join(',')})`;
+        if (seenSig.has(sig)) return false;
+        seenSig.add(sig);
+        return true;
+      });
+      indexedSeparatedByContract[contractName] = addOverloadIndices(deduped);
+    }
+
+    // A.11: Filter out functions that don't exist in the first-matched contract's ABI.
+    // This handles same-name contracts from different source files (e.g. two "Controllers"
+    // with different ABIs) — functions from the wrong ABI would fail compilation.
+    for (const [contractName, functions] of Object.entries(indexedSeparatedByContract)) {
+      const contractMeta = enabledContracts.find(c => c.name === contractName);
+      if (!contractMeta) continue;
+      const abiNames = new Set(
+        contractMeta.abi
+          .filter((a) => a.type === 'function')
+          .map((a) => a.name!)
+      );
+      const filtered = functions.filter(fn => abiNames.has(fn.abi.name!));
+      if (filtered.length < functions.length) {
+        const dropped = functions.filter(fn => !abiNames.has(fn.abi.name!));
+        console.warn(
+          `[recon-generate] Dropped ${dropped.length} function(s) from ${contractName}Targets ` +
+          `(not in ${contractMeta.path} ABI): ${dropped.map(fn => fn.abi.name).join(', ')}. ` +
+          `These may belong to a same-name contract in a different file.`
+        );
+      }
+      indexedSeparatedByContract[contractName] = filtered;
     }
 
     // All functions with overload indices for SelectorStorage
@@ -173,6 +217,7 @@ export class TemplateManager {
     const files: Record<string, string> = {
       [`echidna${suffix}.yaml`]: templates.echidnaConfigTemplate({
         corpusDir: `echidna${suffix}`,
+        outDir: config?.out || 'out',
       }),
       [`medusa${suffix}.json`]: templates.medusaConfigTemplate({
         cryticTesterName,
@@ -243,6 +288,7 @@ export class TemplateManager {
         cryticTesterName,
         cryticToFoundryName,
         configSuffix: suffix,
+        srcDir: config?.src || 'src',
       });
     }
 

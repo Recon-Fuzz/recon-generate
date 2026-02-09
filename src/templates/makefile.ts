@@ -12,7 +12,7 @@ export const makefileTemplate = handlebars.compile(`.PHONY: build foundry foundr
 ##   Pass 2: full build (test harness can now import generated interfaces)
 build:
 \tforge build --skip test --skip script
-\t./script/generate-legacy-bytecodes.sh
+\tSRC_DIR={{srcDir}} ./script/generate-legacy-bytecodes.sh
 \tforge build
 
 ## ─── Foundry ────────────────────────────────────────────────────────────────
@@ -20,13 +20,13 @@ build:
 ## Still needs the generate step so interfaces exist for the test harness.
 foundry:
 \tforge build --skip test --skip script
-\t./script/generate-legacy-bytecodes.sh
+\tSRC_DIR={{srcDir}} ./script/generate-legacy-bytecodes.sh
 \tforge test --mc {{cryticToFoundryName}} -vv
 
 ## Foundry invariant tests (long-running)
 foundry-invariants:
 \tforge build --skip test --skip script
-\t./script/generate-legacy-bytecodes.sh
+\tSRC_DIR={{srcDir}} ./script/generate-legacy-bytecodes.sh
 \tFOUNDRY_PROFILE=invariants forge test --mc {{cryticToFoundryName}} -vv --show-progress
 
 ## ─── Fuzzers ────────────────────────────────────────────────────────────────
