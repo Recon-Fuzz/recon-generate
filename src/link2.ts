@@ -1,63 +1,64 @@
 import { spawn } from 'child_process';
 import * as fs from 'fs/promises';
+import { createReadStream } from 'fs';
 import * as path from 'path';
 import yaml from 'yaml';
+import { parser } from 'stream-json';
 import { getEnvPath, getFoundryConfig } from './utils';
 
 const generateHexAddress = (index: number): string => {
     return `0xf${(index + 1).toString().padStart(2, '0')}`;
 };
 
-interface LinkReference {
-    [libraryName: string]: Array<{ start: number; length: number }>;
-}
+const streamLibrariesFromBuildInfo = (filePath: string, verbose: boolean = false): Promise<string[]> => {
+    return new Promise((resolve, reject) => {
+        const libraries = new Set<string>();
+        const stream = createReadStream(filePath).pipe(parser());
 
-interface BuildInfoOutput {
-    contracts: {
-        [filePath: string]: {
-            [contractName: string]: {
-                evm: {
-                    bytecode: {
-                        linkReferences?: {
-                            [libraryPath: string]: LinkReference;
-                        };
-                    };
-                };
-            };
-        };
-    };
-}
+        // Track JSON path depth to detect linkReferences keys
+        // Path pattern: output.contracts.{file}.{contract}.evm.bytecode.linkReferences.{libPath}.{libName}
+        const keyStack: string[] = [];
+        let depth = 0;
+        let inLinkReferences = false;
+        let linkRefDepth = 0;
 
-interface BuildInfo {
-    output: BuildInfoOutput;
-}
-
-const parseLibrariesFromBuildInfo = (buildInfo: BuildInfo, verbose: boolean = false): string[] => {
-    const libraries = new Set<string>();
-    const contracts = buildInfo.output?.contracts ?? {};
-
-    for (const [, fileContracts] of Object.entries(contracts)) {
-        for (const [, contractData] of Object.entries(fileContracts)) {
-            const linkRefs = contractData?.evm?.bytecode?.linkReferences;
-            if (!linkRefs) continue;
-
-            for (const [, libRefs] of Object.entries(linkRefs)) {
-                for (const libraryName of Object.keys(libRefs)) {
-                    if (!libraries.has(libraryName)) {
-                        libraries.add(libraryName);
+        stream.on('data', ({ name, value }: { name: string; value?: string }) => {
+            if (name === 'startObject') {
+                depth++;
+                if (inLinkReferences) linkRefDepth++;
+            } else if (name === 'endObject') {
+                if (inLinkReferences) {
+                    linkRefDepth--;
+                    if (linkRefDepth <= 0) {
+                        inLinkReferences = false;
+                        linkRefDepth = 0;
+                    }
+                }
+                depth--;
+                keyStack.length = Math.min(keyStack.length, depth);
+            } else if (name === 'keyValue') {
+                keyStack[depth - 1] = value!;
+                if (value === 'linkReferences') {
+                    inLinkReferences = true;
+                    linkRefDepth = 0;
+                } else if (inLinkReferences && linkRefDepth === 2) {
+                    // linkRefDepth 1 = library path key, 2 = library name key
+                    if (!libraries.has(value!)) {
+                        libraries.add(value!);
                         if (verbose) {
-                            console.log(`[VERBOSE] Found library: ${libraryName}`);
+                            console.log(`[VERBOSE] Found library: ${value}`);
                         }
                     }
                 }
             }
-        }
-    }
+        });
 
-    return Array.from(libraries);
+        stream.on('end', () => resolve(Array.from(libraries)));
+        stream.on('error', (err: Error) => reject(err));
+    });
 };
 
-const runForgeBuild = async (cwd: string, verbose: boolean = false): Promise<BuildInfo> => {
+const runForgeBuildAndGetLibraries = async (cwd: string, verbose: boolean = false): Promise<string[]> => {
     // First, run forge build with --build-info flag
     await new Promise<void>((resolve, reject) => {
         const cmd = 'forge';
@@ -88,7 +89,7 @@ const runForgeBuild = async (cwd: string, verbose: boolean = false): Promise<Bui
         });
     });
 
-    // Find and read the most recent build-info JSON file
+    // Find the most recent build-info JSON file
     const foundryConfig = await getFoundryConfig(cwd);
     const buildInfoDir = path.join(cwd, foundryConfig.out, 'build-info');
     if (verbose) {
@@ -122,11 +123,11 @@ const runForgeBuild = async (cwd: string, verbose: boolean = false): Promise<Bui
 
     const buildInfoPath = path.join(buildInfoDir, mostRecentFile);
     if (verbose) {
-        console.log(`[VERBOSE] Reading build-info from: ${buildInfoPath}`);
+        console.log(`[VERBOSE] Streaming build-info from: ${buildInfoPath}`);
     }
 
-    const content = await fs.readFile(buildInfoPath, 'utf8');
-    return JSON.parse(content) as BuildInfo;
+    // Stream-parse instead of loading entire file into memory
+    return streamLibrariesFromBuildInfo(buildInfoPath, verbose);
 };
 
 const formatEchidnaYaml = (config: any, libraries: string[]): string => {
@@ -192,14 +193,12 @@ export async function runLink(foundryRoot: string, echidnaConfigPath: string, me
         console.log(`[VERBOSE] Medusa config path: ${medusaConfigPath}`);
     }
 
-    let buildInfo: BuildInfo;
+    let libraries: string[];
     try {
-        buildInfo = await runForgeBuild(foundryRoot, verbose);
+        libraries = await runForgeBuildAndGetLibraries(foundryRoot, verbose);
     } catch (e) {
         throw new Error(`forge build execution failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-
-    const libraries = parseLibrariesFromBuildInfo(buildInfo, verbose);
     console.log('Detected libraries:', libraries.length ? libraries.join(', ') : '(none)');
 
     try {

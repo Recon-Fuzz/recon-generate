@@ -12,6 +12,7 @@ import { runLink } from './link';
 import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
 import { runDictionary } from './dictionary';
+import { runDb } from './db';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const packageJson = require('../package.json');
@@ -282,6 +283,22 @@ async function main() {
                 : undefined;
 
             await runInfo(foundryRoot, contractName, { outputPath, json: !!opts.json });
+        });
+
+    program
+        .command('db')
+        .description('Ingest Solidity AST from build-info into a SQLite database (.recon/db.sqlite)')
+        .option('-o, --output <path>', 'Custom output path for the database file')
+        .option('--force-build', 'Delete .recon/out to force a fresh forge build before ingesting')
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async function() {
+            // @ts-ignore - Commander types are complex
+            const opts = this.opts();
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            await runDb(foundryRoot, { output: opts.output, forceBuild: !!opts.forceBuild });
         });
 
     program
