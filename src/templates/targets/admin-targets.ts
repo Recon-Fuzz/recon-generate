@@ -21,6 +21,9 @@ import { {{this.name}} } from "{{this.path}}";
 
 import {SelectorStorage} from "../SelectorStorage.sol";
 
+/// @notice ADMIN target functions — these use asAdmin modifier and can trivially break invariants.
+/// Review carefully: governance setters (pause, freeze, oracle changes) may cause false positives
+/// in solvency/liveness properties. Consider removing targets not in scope for your audit.
 abstract contract AdminTargets is
     BaseTargetFunctions,
     Properties

@@ -49,6 +49,7 @@ Each target function uses \`trackOp(selector)\` which:
 2. Calls \`__before()\` to capture pre-state
 3. Executes the function
 4. Calls \`__after()\` to capture post-state
+5. Resets \`currentOperation\` to \`bytes4(0)\` to prevent stale operation leaking into standalone property calls
 
 Example property using operation tracking:
 

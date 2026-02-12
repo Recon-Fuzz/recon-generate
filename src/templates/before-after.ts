@@ -25,6 +25,7 @@ abstract contract BeforeAfter is Setup {
     Vars internal _after;
 
     modifier updateGhosts {
+        currentOperation = bytes4(0); // Reset to prevent stale operation leaking
         __before();
         _;
         __after();
@@ -37,6 +38,7 @@ abstract contract BeforeAfter is Setup {
         __before();
         _;
         __after();
+        currentOperation = bytes4(0); // Reset after use to prevent stale op in standalone property calls
     }
 
     function __before() internal {
