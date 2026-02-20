@@ -35,6 +35,14 @@ export type Abi = {
   stateMutability?: string;
 };
 
+export interface HardcodedAddressInfo {
+  contractName: string;
+  variableName: string;
+  address: string;
+  calledInConstructor: boolean;
+  lineNumber: number;
+}
+
 export type ContractMetadata = {
   name: string;
   jsonPath: string;
@@ -46,7 +54,9 @@ export type ContractMetadata = {
   isLegacy?: boolean;        // true if pragma <0.8
   interfacePath?: string;    // e.g. "src/interfaces/IContractName.sol"
   hasPayableFallback?: boolean;  // true if receive/fallback is payable
-  constructorParams?: { name: string; type: string }[];  // constructor param info
+  constructorParams?: { name: string; type: string; internalType?: string }[];  // constructor param info
+  hardcodedAddresses?: HardcodedAddressInfo[];       // hardcoded mainnet addresses in state vars
+  constructorCallsHardcoded?: boolean;  // true if constructor calls methods on hardcoded addresses
 };
 
 export type FunctionConfig = {

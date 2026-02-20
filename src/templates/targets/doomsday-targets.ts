@@ -26,4 +26,18 @@ abstract contract DoomsdayTargets is
         _;
         revert("stateless");
     }
+
+    /// === LIVENESS / FUND LOCKING TESTS (Tier 10 — DOOM) ===
+    /// Use stateless modifier + vm.snapshot/revertTo for side-effect-free checks.
+    /// Pattern:
+    ///   function doom_canWithdraw() public stateless {
+    ///       uint256 snap = vm.snapshot();
+    ///       address actor = _getActor();
+    ///       uint256 position = protocol.balanceOf(actor);
+    ///       if (position > 0 && !protocol.paused()) {
+    ///           try protocol.withdraw(position, actor, actor) {}
+    ///           catch { t(false, "DOOM: user with position cannot withdraw"); }
+    ///       }
+    ///       vm.revertTo(snap);
+    ///   }
 }`, { noEscape: true });

@@ -20,7 +20,7 @@ import {Utils} from "@recon/Utils.sol";
 // Your deps
 {{#each contracts}}
 {{#if this.isLegacy}}import { I{{this.name}} } from "{{this.interfacePath}}";
-{{else}}import "{{this.path}}";
+{{else}}import { {{this.name}} } from "{{this.path}}";
 {{/if}}
 {{/each}}
 
@@ -32,18 +32,33 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
     {{/if}}
 {{/each}}
 
+    /// === Ghost: Setup-Minted Tokens === ///
+    /// @dev Tracks tokens minted directly during setup (bypassing protocol accounting).
+    /// Use _trackSetupMint() after every direct mint in setup().
+    /// Properties checking supply invariants should offset by _ghost_setupMinted[token].
+    mapping(address => uint256) internal _ghost_setupMinted;
+
+    /// @dev Record a direct mint for ghost accounting. Call after each mint in setup().
+    function _trackSetupMint(address token, uint256 amount) internal {
+        _ghost_setupMinted[token] += amount;
+    }
+
     /// === Setup === ///
     /// This contains all calls to be performed in the tester constructor, both for Echidna and Foundry
     function setup() internal virtual override {
 {{#each contracts}}
-{{#if this.isLegacy}}{{#if this.constructorParams.length}}        // Constructor: ({{#each this.constructorParams}}{{this.type}} {{this.name}}{{#unless @last}}, {{/unless}}{{/each}})
-{{/if}}        {{instanceName this.name}} = I{{this.name}}({{#if this.hasPayableFallback}}payable({{/if}}_deployLegacy("{{artifactKey this}}"{{#if this.constructorParams.length}}, abi.encode({{#each this.constructorParams}}{{defaultValue this.type}} /* {{this.name}} */{{#unless @last}}, {{/unless}}{{/each}}){{/if}}){{#if this.hasPayableFallback}}){{/if}});
+{{#if this.constructorCallsHardcoded}}        // SKIPPED: {{this.name}} has hardcoded mainnet addresses called in constructor (will revert in test env)
+        // {{instanceName this.name}} = new {{this.name}}(...);
+{{else}}{{#if this.isLegacy}}{{#if this.constructorParams.length}}        // Constructor: ({{#each this.constructorParams}}{{this.type}} {{this.name}}{{#unless @last}}, {{/unless}}{{/each}})
+{{#if (hasTupleParam this.constructorParams)}}        // {{instanceName this.name}} = I{{this.name}}(_deployLegacy("{{artifactKey this}}", ...)); // TODO: has struct param, fill in manually
+{{else}}{{/if}}{{/if}}{{#unless (hasTupleParam this.constructorParams)}}        {{instanceName this.name}} = I{{this.name}}({{#if this.hasPayableFallback}}payable({{/if}}_deployLegacy("{{artifactKey this}}"{{#if this.constructorParams.length}}, abi.encode({{#each this.constructorParams}}{{defaultValue this.type this.internalType}} /* {{this.name}} */{{#unless @last}}, {{/unless}}{{/each}}){{/if}}){{#if this.hasPayableFallback}}){{/if}});
+{{/unless}}
 {{else}}{{#if this.constructorParams.length}}        // Constructor: ({{#each this.constructorParams}}{{this.type}} {{this.name}}{{#unless @last}}, {{/unless}}{{/each}})
 {{#if (hasTupleParam this.constructorParams)}}        // {{instanceName this.name}} = new {{this.name}}(...); // TODO: has struct param, fill in manually
-{{else}}        {{instanceName this.name}} = new {{this.name}}({{#each this.constructorParams}}{{defaultValue this.type}} /* {{this.name}} */{{#unless @last}}, {{/unless}}{{/each}});
+{{else}}        {{instanceName this.name}} = new {{this.name}}({{#each this.constructorParams}}{{defaultValue this.type this.internalType}} /* {{this.name}} */{{#unless @last}}, {{/unless}}{{/each}});
 {{/if}}{{else}}        {{instanceName this.name}} = new {{this.name}}();
 {{/if}}
-{{/if}}
+{{/if}}{{/if}}
 {{#if this.isDynamic}}        {{instanceName this.name}}_s.push(address({{instanceName this.name}}));
 {{/if}}
 {{/each}}    }

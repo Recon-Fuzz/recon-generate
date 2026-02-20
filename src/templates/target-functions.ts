@@ -23,7 +23,7 @@ import { {{pascal this}}Targets } from "./targets/{{pascal this}}Targets.sol";
 
 // Dynamic deploy contract types
 {{#each dynamicContracts}}
-import "{{this.path}}";
+import { {{this.name}} } from "{{this.path}}";
 {{/each}}
 
 abstract contract TargetFunctions is

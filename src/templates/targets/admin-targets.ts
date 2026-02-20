@@ -35,6 +35,16 @@ abstract contract AdminTargets is
 {{#each functions}}
 {{functionDefinition this}}
 {{/each}}
+
+    /// === ADMIN VALIDATION NEGATIVE TESTS (v3.9) ===
+    /// For each admin setter above, add zero-address and self-admin negative tests.
+    /// Pattern:
+    ///   function property_NEG_<contractName>_<functionName>_zeroAddr() public {
+    ///       try <instance>.<functionName>(address(0)) {
+    ///           t(false, "<functionName>(address(0)) must revert");
+    ///       } catch { /* expected */ }
+    ///   }
+    /// Phase 3A will implement these based on the admin functions listed above.
 }`,
   { noEscape: true }
 );

@@ -5,7 +5,9 @@ import AbiToMock from 'abi-to-mock';
 import parser from '@solidity-parser/parser';
 import { TemplateManager } from './templateManager';
 import { buildCoverageMap, collectFunctions } from './processor';
-import { Actor, ContractMetadata, FoundryConfig, Mode, ReconConfigContract, ReconConfigFunction } from './types';
+import { Abi, Actor, ContractMetadata, FoundryConfig, HardcodedAddressInfo, Mode, ReconConfigContract, ReconConfigFunction } from './types';
+import { scanHardcodedAddresses, SourceResolver } from './analyzer/hardcoded-address-scanner';
+import { detectAdminFunctions } from './analyzer/admin-function-detector';
 import { fileExists, getEnvPath, getFoundryConfig, loadLatestBuildInfo, buildExportedSymbolsMap, SymbolsInfo } from './utils';
 import { SourceUnit } from 'solc-typed-ast';
 import { buildInputParamsMap } from './inputParams';
@@ -108,20 +110,150 @@ export class ReconGenerator {
         const absPath = path.isAbsolute(sourcePath) ? sourcePath : path.join(this.foundryRoot, sourcePath);
         try {
             const content = await fs.readFile(absPath, 'utf8');
-            return /pragma\s+solidity\s+.*0\.[4-7]/.test(content);
+            const pragmaMatch = content.match(/pragma\s+solidity\s+([^;]+)/);
+            if (!pragmaMatch) return false;
+            const pragmaValue = pragmaMatch[1].trim();
+
+            // SYNC NOTE: This pragma detection logic is duplicated in
+            // src/templates/legacy-script.ts (the bash shell script).
+            // If you change the logic here, update the bash version too.
+
+            // Not legacy if it doesn't reference any pre-0.8 version
+            if (!/0\.[4-7]/.test(pragmaValue)) return false;
+
+            // Check for range pragmas that allow 0.8+
+            // >=0.6.0 <0.9.0 → allows 0.8 → NOT legacy
+            // >=0.6.0 <0.8.0 → excludes 0.8 → IS legacy
+            // Upper bound <0.8.x excludes 0.8, but <0.9.0 or higher allows it
+            const upperBoundMatch = pragmaValue.match(/<\s*(\d+)\.(\d+)/);
+            if (upperBoundMatch) {
+                const major = parseInt(upperBoundMatch[1], 10);
+                const minor = parseInt(upperBoundMatch[2], 10);
+                // Upper bound >=0.9 or >=1.0 → allows 0.8 → NOT legacy
+                if (major > 0 || minor > 8) return false;
+                // Upper bound <0.8.x → truly legacy
+                return true;
+            }
+
+            // Explicit >=0.8 or ^0.8 → NOT legacy
+            if (/[>=^~]+\s*0\.[89]/.test(pragmaValue)) return false;
+
+            return true;
         } catch {
             return false;
         }
     }
 
+    /**
+     * Synchronously find Solidity source files that might contain a given contract name.
+     * Searches the directory recursively for files that contain "contract <name>".
+     * Used by the hardcoded address scanner's source resolver (which must be sync).
+     */
+    private findSourceFileSync(dir: string, contractName: string): string[] {
+        const fsSync = require('fs');
+        const results: string[] = [];
+        try {
+            const entries = fsSync.readdirSync(dir, { withFileTypes: true });
+            for (const entry of entries) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    // Skip common non-source directories
+                    if (entry.name === 'node_modules' || entry.name === 'lib' || entry.name === 'out' || entry.name === '.git') continue;
+                    results.push(...this.findSourceFileSync(full, contractName));
+                } else if (entry.name.endsWith('.sol')) {
+                    try {
+                        const content = fsSync.readFileSync(full, 'utf8');
+                        if (new RegExp(`contract\\s+${contractName}\\b`).test(content)) {
+                            results.push(full);
+                        }
+                    } catch { /* skip unreadable */ }
+                }
+            }
+        } catch { /* skip unreadable dirs */ }
+        return results;
+    }
+
+    /**
+     * Extract the body of a specific interface/contract block from Solidity source.
+     * Uses brace-depth tracking to handle nested types. Returns the block content
+     * or the full file content if the block is not found.
+     */
+    private extractInterfaceBlock(content: string, interfaceName: string): string | null {
+        // Match `interface IFoo {` or `interface IFoo is IBar {`
+        const pattern = new RegExp(`(?:interface|contract)\\s+${interfaceName}\\b[^{]*\\{`);
+        const match = pattern.exec(content);
+        if (!match) return null; // interface not defined in this file
+        let depth = 1;
+        let pos = match.index + match[0].length;
+        const start = pos;
+        while (pos < content.length && depth > 0) {
+            if (content[pos] === '{') depth++;
+            else if (content[pos] === '}') depth--;
+            pos++;
+        }
+        return content.slice(start, pos - 1);
+    }
+
+    /**
+     * Check if an interface file declares all external functions from the contract's ABI.
+     * Scoped to the specific interface block to avoid false positives from other
+     * interfaces defined in the same file.
+     */
+    private async interfaceCoversAbi(interfacePath: string, interfaceName: string, abi: { type: string; name?: string }[]): Promise<boolean | null> {
+        const absPath = path.isAbsolute(interfacePath) ? interfacePath : path.join(this.foundryRoot, interfacePath);
+        try {
+            const content = await fs.readFile(absPath, 'utf8');
+            const block = this.extractInterfaceBlock(content, interfaceName);
+            if (block === null) return null; // interface not defined in this file (re-export)
+            const abiFunctions = abi
+                .filter(entry => entry.type === 'function' && entry.name)
+                .map(entry => entry.name!);
+            for (const fnName of abiFunctions) {
+                if (!new RegExp(`function\\s+${fnName}\\s*\\(`).test(block)) {
+                    this.logDebug('Interface missing function', { interfacePath, function: fnName });
+                    return false;
+                }
+            }
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Filter a contract's ABI to only include functions declared in the given interface file.
+     * Non-function entries (events, errors, constructor) are always kept.
+     * Scoped to the specific interface block.
+     */
+    private async filterAbiByInterface(interfacePath: string, interfaceName: string, abi: Abi[]): Promise<Abi[]> {
+        const absPath = path.isAbsolute(interfacePath) ? interfacePath : path.join(this.foundryRoot, interfacePath);
+        try {
+            const content = await fs.readFile(absPath, 'utf8');
+            const block = this.extractInterfaceBlock(content, interfaceName);
+            if (block === null) return abi; // shouldn't happen, but fallback
+            return abi.filter(entry => {
+                if (entry.type !== 'function') return true;
+                if (!entry.name) return false;
+                return new RegExp(`function\\s+${entry.name}\\s*\\(`).test(block);
+            });
+        } catch {
+            return abi;
+        }
+    }
+
     private async generateInterface(contractName: string, jsonPath: string, config: FoundryConfig): Promise<string | null> {
         const interfaceName = `I${contractName}`;
-        const interfacesDir = path.join(this.foundryRoot, config.src, 'interfaces');
+        // A.30: Generate interfaces in suiteDir/interfaces/ to avoid collisions
+        // with existing pre-0.8 interfaces in the source tree (e.g. contracts/interfaces/)
+        const suiteDirAbs = path.isAbsolute(this.options.suiteDir)
+            ? this.options.suiteDir
+            : path.join(this.foundryRoot, this.options.suiteDir);
+        const interfacesDir = path.join(suiteDirAbs, 'interfaces');
         const interfaceFile = path.join(interfacesDir, `${interfaceName}.sol`);
 
         // Don't overwrite existing interfaces (may be user-edited)
         if (await fileExists(interfaceFile)) {
-            this.logDebug('Interface already exists, skipping', { interfaceFile });
+            this.logDebug('Interface already exists in suite dir, skipping', { interfaceFile });
             return path.relative(this.foundryRoot, interfaceFile).replace(/\\/g, '/');
         }
 
@@ -472,7 +604,34 @@ export class ReconGenerator {
                                 const constructorParams = ctorAbi?.inputs?.map((input: any) => ({
                                     name: input.name || 'arg',
                                     type: input.type || 'address',
+                                    internalType: input.internalType,
                                 })) || [];
+
+                                // Scan for hardcoded mainnet addresses (inheritance-aware)
+                                let hardcodedAddresses: HardcodedAddressInfo[] = [];
+                                let constructorCallsHardcoded = false;
+                                try {
+                                    const sourceContent = await fs.readFile(absSourcePath, 'utf8');
+                                    // Build a source resolver that reads imported parent contracts
+                                    // by searching the project's source directories
+                                    const resolveSource: SourceResolver = (parentName: string) => {
+                                        // Search for parentName in the source directory
+                                        const srcDir = path.join(this.foundryRoot, config.src);
+                                        try {
+                                            const candidates = this.findSourceFileSync(srcDir, parentName);
+                                            for (const candidate of candidates) {
+                                                try {
+                                                    return require('fs').readFileSync(candidate, 'utf8');
+                                                } catch { continue; }
+                                            }
+                                        } catch { /* ignore */ }
+                                        return null;
+                                    };
+                                    hardcodedAddresses = scanHardcodedAddresses(sourceContent, String(contractName), resolveSource);
+                                    constructorCallsHardcoded = hardcodedAddresses.some(h => h.calledInConstructor);
+                                } catch {
+                                    // Source file may not be readable (e.g. generated mocks)
+                                }
 
                                 contracts.push({
                                     path: displayedPath,
@@ -484,6 +643,8 @@ export class ReconGenerator {
                                     isLegacy,
                                     hasPayableFallback,
                                     constructorParams,
+                                    hardcodedAddresses: hardcodedAddresses.length > 0 ? hardcodedAddresses : undefined,
+                                    constructorCallsHardcoded: constructorCallsHardcoded || undefined,
                                 });
                             }
                         }
@@ -508,6 +669,22 @@ export class ReconGenerator {
                         `Foundry's deployCode() will fail. Rename one of the source files to a unique filename.`
                     );
                 }
+            }
+
+            // Warn about contracts with hardcoded mainnet addresses called in constructor
+            const dangerContracts = contracts.filter(c => c.constructorCallsHardcoded);
+            if (dangerContracts.length > 0) {
+                const details = dangerContracts.map(c => {
+                    const vars = (c.hardcodedAddresses ?? [])
+                        .filter(h => h.calledInConstructor)
+                        .map(h => `${h.variableName} (${h.address.slice(0, 8)}...)`)
+                        .join(', ');
+                    return `  - ${c.name} (${c.path}) — ${vars}`;
+                }).join('\n');
+                console.warn(
+                    `[recon-generate] WARNING: ${dangerContracts.length} contract(s) have hardcoded mainnet addresses called in constructor:\n${details}\n` +
+                    `  These contracts will be commented out in Setup.sol (will revert in test env).`
+                );
             }
         } catch (e) {
             throw new Error(`Failed to read compiled contracts at ${outDir}: ${e}`);
@@ -790,6 +967,38 @@ export class ReconGenerator {
             symbolsInfo = buildExportedSymbolsMap(result.buildOutput);
             this.logDebug('Loaded source units', { count: sourceUnits.length });
             this.logDebug('Built symbol maps', { files: symbolsInfo.byFile.size, symbols: symbolsInfo.definedIn.size });
+
+            // Multi-compiler projects produce multiple build-info files; merge symbol maps
+            // from all of them so we can find existing interfaces across all compilations
+            const buildInfoDir = path.join(this.foundryRoot, '.recon/out', 'build-info');
+            const allBuildInfoFiles = (await fs.readdir(buildInfoDir)).filter(f => f.endsWith('.json'));
+            if (allBuildInfoFiles.length > 1) {
+                for (const biFile of allBuildInfoFiles) {
+                    try {
+                        const biPath = path.join(buildInfoDir, biFile);
+                        const biContent = await fs.readFile(biPath, 'utf8');
+                        const biJson = JSON.parse(biContent);
+                        const biOutput = biJson.output ?? biJson;
+                        const extra = buildExportedSymbolsMap(biOutput);
+                        for (const [name, filePath] of extra.definedIn) {
+                            if (!symbolsInfo.definedIn.has(name)) {
+                                symbolsInfo.definedIn.set(name, filePath);
+                            }
+                        }
+                        for (const [filePath, symbols] of extra.byFile) {
+                            if (!symbolsInfo.byFile.has(filePath)) {
+                                symbolsInfo.byFile.set(filePath, symbols);
+                            }
+                        }
+                    } catch {
+                        // skip individual files that fail to parse
+                    }
+                }
+                this.logDebug('Merged symbol maps from all build-info files', {
+                    files: symbolsInfo.byFile.size,
+                    symbols: symbolsInfo.definedIn.size,
+                });
+            }
         } catch (e) {
             this.logDebug('Failed to load build info', { error: String(e) });
         }
@@ -844,6 +1053,41 @@ export class ReconGenerator {
         if (legacyContracts.length > 0) {
             console.log(`[recon-generate] Detected ${legacyContracts.length} pre-0.8 contract(s), generating interfaces...`);
             for (const c of legacyContracts) {
+                // Check if a 0.8-compatible interface already exists in the source tree
+                // Prefer source-dir paths over test/lib paths to avoid identifier collisions
+                // Skip files that are themselves pre-0.8 (would cause version conflicts)
+                const interfaceName = `I${c.name}`;
+                let existingInterfacePath: string | undefined;
+                let incompleteInterfacePath: string | undefined;
+                // A.29: Two-pass search — prefer complete interfaces, fall back to incomplete
+                for (const [filePath, symbols] of symbolsInfo.byFile) {
+                    if (symbols.has(interfaceName) && filePath.startsWith(`${config.src}/`)) {
+                        if (await this.isPre08Contract(filePath)) continue;
+                        const covers = await this.interfaceCoversAbi(filePath, interfaceName, c.abi);
+                        if (covers === null) continue; // re-export only, interface not defined here
+                        if (covers === true) {
+                            existingInterfacePath = filePath;
+                            break;
+                        } else if (!incompleteInterfacePath) {
+                            incompleteInterfacePath = filePath;
+                        }
+                    }
+                }
+                if (existingInterfacePath) {
+                    c.interfacePath = existingInterfacePath;
+                    this.logDebug('Using existing interface from source tree', { contract: c.name, path: existingInterfacePath });
+                    continue;
+                }
+                // Use incomplete interface to avoid identifier collision, but filter ABI
+                if (incompleteInterfacePath) {
+                    c.interfacePath = incompleteInterfacePath;
+                    const originalCount = c.abi.filter(a => a.type === 'function').length;
+                    c.abi = await this.filterAbiByInterface(incompleteInterfacePath, interfaceName, c.abi);
+                    const filteredCount = c.abi.filter(a => a.type === 'function').length;
+                    console.log(`[recon-generate] Using incomplete interface for ${c.name} (${filteredCount}/${originalCount} functions)`);
+                    continue;
+                }
+
                 const interfacePath = await this.generateInterface(c.name, c.jsonPath, config);
                 if (interfacePath) {
                     c.interfacePath = interfacePath;
@@ -857,6 +1101,28 @@ export class ReconGenerator {
         // Filter out contracts disabled by failed interface generation
         const finalContracts = filteredContracts.filter(c => c.enabled);
         const hasLegacy = legacyContracts.some(c => c.enabled);
+
+        // Auto-detect admin functions from AST modifiers
+        if (sourceUnits.length > 0) {
+            const { detected, warnings } = detectAdminFunctions(sourceUnits, this.options.debug);
+            // Merge auto-detected admin functions into this.options.admin
+            for (const [contractName, sigs] of detected) {
+                if (!this.options.admin) {
+                    this.options.admin = new Map();
+                }
+                const existing = this.options.admin.get(contractName) || new Set();
+                for (const sig of sigs) {
+                    existing.add(sig);
+                }
+                this.options.admin.set(contractName, existing);
+            }
+            if (detected.size > 0) {
+                console.log(`[recon-generate] Auto-detected ${[...detected.values()].reduce((a, s) => a + s.size, 0)} admin functions from modifier analysis`);
+            }
+            for (const w of warnings) {
+                console.warn(`[recon-generate] ${w}`);
+            }
+        }
 
         const reconConfig = await this.loadReconConfig(finalContracts);
 
@@ -945,7 +1211,7 @@ export class ReconGenerator {
             if (await fileExists(scriptPath)) {
                 try {
                     console.log('[recon-generate] Running generate-legacy-bytecodes.sh...');
-                    await this.runCmd(`bash "${scriptPath}"`, this.foundryRoot);
+                    await this.runCmd(`SRC_DIR="${config.src}" OUT_DIR="${config.out}" bash "${scriptPath}"`, this.foundryRoot);
                     console.log('[recon-generate] Legacy bytecodes generated successfully.');
                 } catch (e) {
                     console.warn(`[recon-generate] Warning: generate-legacy-bytecodes.sh failed. Run \`make build\` manually.`);
@@ -965,7 +1231,15 @@ export class ReconGenerator {
         await this.ensureBuild();
         const contracts = await this.findSourceContracts();
 
-        const filtered: { name: string; path: string; functions: string[] }[] = [];
+        type ListEntry = {
+            name: string;
+            path: string;
+            functions: string[];
+            safety: string;
+            safetyDetail?: string;
+            ctorParamCount: number;
+        };
+        const filtered: ListEntry[] = [];
         for (const contract of contracts) {
             if (!this.isContractAllowed(contract.name)) {
                 continue;
@@ -979,20 +1253,49 @@ export class ReconGenerator {
                     }
                 }
             }
-            if (fns.length > 0) {
-                filtered.push({ name: contract.name, path: contract.path, functions: fns });
+
+            // Classify constructor safety
+            let safety = 'SAFE';
+            let safetyDetail: string | undefined;
+            const hasTupleParam = (contract.constructorParams ?? []).some(p => p.type === 'tuple' || p.type.startsWith('tuple'));
+            if (contract.constructorCallsHardcoded) {
+                safety = 'DANGER';
+                const vars = (contract.hardcodedAddresses ?? [])
+                    .filter(h => h.calledInConstructor)
+                    .map(h => `${h.variableName}(${h.address.slice(0, 8)}...)`)
+                    .join(', ');
+                safetyDetail = `hardcoded: ${vars}`;
+            } else if (hasTupleParam) {
+                safety = 'STRUCT';
+                safetyDetail = 'has struct constructor params (TODO generated)';
             }
 
-            console.log('Available contracts and functions (after filters):');
-            for (const c of filtered) {
-                console.log(`- ${c.name} :: ${c.path}`);
-                for (const fn of c.functions) {
-                    console.log(`    • ${fn}`);
-                }
+            if (fns.length > 0) {
+                filtered.push({
+                    name: contract.name,
+                    path: contract.path,
+                    functions: fns,
+                    safety,
+                    safetyDetail,
+                    ctorParamCount: (contract.constructorParams ?? []).length,
+                });
             }
-            if (filtered.length === 0) {
-                console.log('No contracts/functions match the current include/exclude filters.');
+        }
+
+        console.log('Contracts found:');
+        const maxName = Math.max(...filtered.map(c => c.name.length), 0);
+        const maxSafety = 8; // "[DANGER]".length
+        for (const c of filtered) {
+            const tag = `[${c.safety}]`.padEnd(maxSafety);
+            const name = c.name.padEnd(maxName + 2);
+            const detail = c.safetyDetail ? ` — ${c.safetyDetail}` : ` (${c.ctorParamCount} constructor params)`;
+            console.log(`  ${name} ${tag} ${c.path}${detail}`);
+            for (const fn of c.functions) {
+                console.log(`    • ${fn}`);
             }
+        }
+        if (filtered.length === 0) {
+            console.log('  No contracts/functions match the current include/exclude filters.');
         }
     }
 }

@@ -9,6 +9,7 @@ pragma solidity ^0.8.0;
 import {CryticAsserts} from "@chimera/CryticAsserts.sol";
 
 import {TargetFunctions} from "./TargetFunctions.sol";
+import {Properties} from "./Properties.sol";
 {{#if hasLegacy}}
 import {BytecodeDeployer} from "./helpers/BytecodeDeployer.sol";
 import {LegacyBytecodes} from "./helpers/LegacyBytecodes.sol";
@@ -17,7 +18,7 @@ import {LegacySafeCall} from "./helpers/LegacySafeCall.sol";
 
 // echidna . --contract {{cryticTesterName}} --config echidna{{#if suiteNameSuffix}}{{suiteNameSuffix}}{{/if}}.yaml --format text --workers 16 --test-limit 1000000
 // medusa fuzz
-contract {{cryticTesterName}} is TargetFunctions, CryticAsserts{{#if hasLegacy}}, BytecodeDeployer, LegacySafeCall{{/if}} {
+contract {{cryticTesterName}} is Properties, TargetFunctions, CryticAsserts{{#if hasLegacy}}, BytecodeDeployer, LegacySafeCall{{/if}} {
     constructor() payable {
         setup();
     }

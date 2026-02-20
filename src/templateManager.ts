@@ -3,7 +3,7 @@ import * as fs from "fs/promises";
 import { pascal } from "case";
 import * as templates from "./templates";
 import { FunctionDefinitionParams, ContractMetadata, FoundryConfig } from "./types";
-import { resolveExtraImports, SymbolsInfo } from "./utils";
+import { resolveExtraImports, collectReferencedTypeNames, ExtraImport, SymbolsInfo } from "./utils";
 
 export class TemplateManager {
   constructor(
@@ -44,6 +44,7 @@ export class TemplateManager {
         path.join(suiteRel, "helpers/LegacyBytecodes.sol"),
         path.join(suiteRel, "helpers/UncheckedMath.sol"),
         path.join(suiteRel, "helpers/LegacySafeCall.sol"),
+        path.join(suiteRel, "interfaces/"), // A.30: generated legacy interfaces
         "script/generate-legacy-bytecodes.sh",
         "Makefile",
       );
@@ -300,14 +301,36 @@ export class TemplateManager {
         `${pascal(contractName)}Targets.sol`
       );
       const contractMeta = enabledContracts.find(c => c.name === contractName);
+      const isLegacy = contractMeta?.isLegacy ?? false;
       const contractPath = functions.length > 0 ? functions[0].contractPath : "";
-      const importedPaths = contractPath ? [contractPath] : [];
+
+      // A.16: For legacy contracts, resolve struct imports from the generated interface
+      // file directly — symbolsInfo won't contain generated interfaces since they didn't
+      // exist at initial build time
+      let extraImports: ExtraImport[];
+      if (isLegacy && contractMeta?.interfacePath) {
+        const allParams = functions.flatMap(fn => [...fn.abi.inputs, ...fn.abi.outputs]);
+        const referencedTypes = collectReferencedTypeNames(allParams);
+        const seen = new Set<string>();
+        extraImports = [];
+        for (const typeName of Array.from(referencedTypes).sort()) {
+          if (!seen.has(typeName)) {
+            seen.add(typeName);
+            extraImports.push({ name: typeName, path: contractMeta.interfacePath });
+          }
+        }
+      } else {
+        const importedPaths = contractPath ? [contractPath] : [];
+        extraImports = symbolsInfo ? resolveExtraImports(importedPaths, functions, symbolsInfo) : [];
+      }
+
       files[targetPath] = templates.targetsTemplate({
         contractName,
         path: contractPath,
         functions,
-        isLegacy: contractMeta?.isLegacy ?? false,
-        extraImports: symbolsInfo ? resolveExtraImports(importedPaths, functions, symbolsInfo) : [],
+        isLegacy,
+        extraImports,
+        constructorCallsHardcoded: contractMeta?.constructorCallsHardcoded ?? false,
       });
     }
 

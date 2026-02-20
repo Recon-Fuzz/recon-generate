@@ -578,7 +578,7 @@ export const loadLatestBuildInfo = async (
 // --- Extra import resolution utilities ---
 
 const PRIMITIVE_TYPES = new Set([
-    'address', 'bool', 'string', 'bytes',
+    'address', 'address payable', 'bool', 'string', 'bytes',
     'uint8', 'uint16', 'uint32', 'uint64', 'uint128', 'uint256',
     'int8', 'int16', 'int32', 'int64', 'int128', 'int256',
     'bytes1', 'bytes2', 'bytes3', 'bytes4', 'bytes5', 'bytes6', 'bytes7', 'bytes8',
@@ -612,7 +612,7 @@ export function collectReferencedTypeNames(params: ParamDefinition[]): Set<strin
         // Strip array suffixes like "[]" or "[5]"
         cleaned = cleaned.replace(/(\[.*\])+$/, '');
 
-        if (!cleaned || PRIMITIVE_TYPES.has(cleaned)) return;
+        if (!cleaned || PRIMITIVE_TYPES.has(cleaned) || /^(u?int)\d*$/.test(cleaned)) return;
 
         // If dotted, extract prefix (e.g., "ISpoke.DynamicReserveConfig" → "ISpoke")
         const dotIdx = cleaned.indexOf('.');

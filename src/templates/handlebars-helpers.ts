@@ -130,7 +130,17 @@ export function registerHelpers(handlebars: typeof Handlebars) {
   });
 
   // Default value for a Solidity type (used in constructor arg TODOs)
-  handlebars.registerHelper("defaultValue", function (type: string): string {
+  handlebars.registerHelper("defaultValue", function (type: string, internalType?: string): string {
+    // Enum types: cast 0 to the enum type
+    if (typeof internalType === 'string' && internalType.startsWith('enum ')) {
+      const enumType = internalType.replace(/^enum\s+/, '');
+      return `${enumType}(0)`;
+    }
+    // Contract/interface types: typed cast wrapping address(0)
+    if (typeof internalType === 'string' && internalType.startsWith('contract ')) {
+      const contractType = internalType.replace(/^contract\s+/, '');
+      return `${contractType}(address(0))`;
+    }
     if (type === 'address') return 'address(0)';
     if (type.startsWith('uint') || type.startsWith('int')) return '0';
     if (type === 'bool') return 'false';

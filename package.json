@@ -10,6 +10,7 @@
     "dev": "tsc -p . --watch",
     "build": "tsc -p .",
     "postbuild": "node scripts/copy-builtins.js",
+    "test": "node --test dist/__tests__/*.test.js",
     "prepare": "npm run build"
   },
   "license": "GPL-2.0",
