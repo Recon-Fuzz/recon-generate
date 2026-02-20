@@ -52,6 +52,8 @@ abstract contract Setup is BaseSetup, ActorManager, AssetManager, Utils {
 {{else}}{{#if this.isLegacy}}{{#if this.constructorParams.length}}        // Constructor: ({{#each this.constructorParams}}{{this.type}} {{this.name}}{{#unless @last}}, {{/unless}}{{/each}})
 {{#if (hasTupleParam this.constructorParams)}}        // {{instanceName this.name}} = I{{this.name}}(_deployLegacy("{{artifactKey this}}", ...)); // TODO: has struct param, fill in manually
 {{else}}{{/if}}{{/if}}{{#unless (hasTupleParam this.constructorParams)}}        {{instanceName this.name}} = I{{this.name}}({{#if this.hasPayableFallback}}payable({{/if}}_deployLegacy("{{artifactKey this}}"{{#if this.constructorParams.length}}, abi.encode({{#each this.constructorParams}}{{defaultValue this.type this.internalType}} /* {{this.name}} */{{#unless @last}}, {{/unless}}{{/each}}){{/if}}){{#if this.hasPayableFallback}}){{/if}});
+        // NOTE: _deployLegacy returns address(0) if constructor reverts. Guard in Properties.sol:
+        //   if (address({{instanceName this.name}}) == address(0)) return;
 {{/unless}}
 {{else}}{{#if this.constructorParams.length}}        // Constructor: ({{#each this.constructorParams}}{{this.type}} {{this.name}}{{#unless @last}}, {{/unless}}{{/each}})
 {{#if (hasTupleParam this.constructorParams)}}        // {{instanceName this.name}} = new {{this.name}}(...); // TODO: has struct param, fill in manually

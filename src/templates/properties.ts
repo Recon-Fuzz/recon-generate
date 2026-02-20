@@ -30,6 +30,22 @@ abstract contract Properties is BeforeAfter, Asserts {
     //     catch { /* expected */ }
     // }
 
+    // === ACCESS CONTROL FALSE POSITIVE GUARD (PRIV Properties) ===
+    // ActorManager always adds address(this) as the initial actor.
+    // A target function (asActor) may assign address(this) as a privileged role,
+    // making subsequent PRIV properties see a legitimate access — a false positive.
+    //
+    // REQUIRED pattern for every PRIV property:
+    // function property_PRIV_XX_onlyHolderCanCall() public {
+    //     if (address(target) == address(0)) return;         // not initialized
+    //     address actor = _getActor();
+    //     if (actor == target.getPrivilegedRole()) return;   // actor has the role, skip
+    //     vm.prank(actor);
+    //     try target.restrictedFunction() {
+    //         t(false, "PRIV-XX: non-holder called restricted function");
+    //     } catch {}
+    // }
+
     // === CORE READ FAILURE PATTERN ===
     // When a core state-reading view function reverts, that IS the bug.
     // DO NOT use: try { getState() } catch { return true; }
@@ -54,8 +70,10 @@ abstract contract Properties is BeforeAfter, Asserts {
     // === ADDRESS(0) GUARD ===
     // Properties reading state from a contract variable must guard against
     // uninitialized setup. Prevents false positives from incomplete wiring.
+    // Note: _deployLegacy() returns address(0) if the constructor reverts.
     // Pattern:
-    //   if (address(vaultProxy) == address(0)) return; // not initialized
+    //   if (address(contractVar) == address(0)) return; // not initialized
+    // Add one guard per contract variable at the TOP of every property.
 
     // === TOLERANCE DERIVATION ===
     // Properties with rounding tolerance (e.g., +1, +2) must be justified:
