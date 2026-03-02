@@ -307,6 +307,7 @@ async function main() {
         .description('Generate manager contracts from setup-config-spec.json for N>1 relations')
         .option('-o, --output-dir <path>', 'Output directory for generated files (defaults to test/recon relative to config)')
         .option('--scaffold', 'Generate the complete recon suite (Setup.sol, TargetFunctions.sol, configs, etc.)')
+        .option('--forge-out <dir>', 'Forge output directory for ABI extraction (default: "out")')
         .action(async (configPath, opts) => {
             const resolvedConfig = path.isAbsolute(configPath)
                 ? configPath
@@ -315,6 +316,7 @@ async function main() {
             await runManagers(resolvedConfig, {
                 outputDir: opts.outputDir,
                 scaffold: !!opts.scaffold,
+                forgeOut: opts.forgeOut,
             });
         });
 

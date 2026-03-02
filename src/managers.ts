@@ -5,7 +5,8 @@ import { contractManagerTemplate } from './templates/managers/contract-manager';
 import { contractManagersTargetsTemplate } from './templates/managers/managers-handler-targets';
 import { scaffoldSetupTemplate } from './templates/managers/scaffold-setup';
 import { scaffoldTargetFunctionsTemplate } from './templates/managers/scaffold-target-functions';
-import { generateMockFromInterface, MockGenerationResult } from './mock-generator';
+import { generateMockFromAbi, findAbiInBuildOutput, MockGenerationResult } from './mock-generator';
+import { loadLatestBuildInfo } from './utils';
 import {
   beforeAfterTemplate,
   propertiesTemplate,
@@ -380,6 +381,7 @@ function buildSingletonConstructorArgs(
 export interface ManagersOptions {
   outputDir?: string;
   scaffold?: boolean;
+  forgeOut?: string; // forge output dir relative to project root (default: 'out')
 }
 
 export async function runManagers(configPath: string, options: ManagersOptions = {}) {
@@ -453,7 +455,7 @@ export async function runManagers(configPath: string, options: ManagersOptions =
 
   // ── Scaffold mode: generate the full recon suite ──
   if (options.scaffold) {
-    await generateScaffold(config, contexts, managed, baseDir, configDir);
+    await generateScaffold(config, contexts, managed, baseDir, configDir, options.forgeOut || 'out');
   } else {
     // Print integration instructions
     console.log('\n── Next steps ──');
@@ -475,20 +477,49 @@ async function generateScaffold(
   managedContracts: Set<string>,
   baseDir: string,
   configDir: string,
+  forgeOutDir: string,
 ) {
-  // ── Generate mocks from interfaces ──
+  // ── Load build output for ABI extraction ──
+  let buildOutput: any = null;
+  const mockContracts = Object.entries(config.contracts).filter(
+    ([, spec]) => spec.classification === 'mock' && spec.mockInterface,
+  );
+
+  if (mockContracts.length > 0) {
+    try {
+      const buildInfo = await loadLatestBuildInfo(configDir, forgeOutDir);
+      buildOutput = buildInfo.buildOutput;
+    } catch (e: any) {
+      console.warn(`  ⚠ Could not load build-info from ${forgeOutDir}: ${e.message}`);
+      console.warn(`    Run 'forge build --build-info' first, or pass --forge-out <dir>`);
+    }
+  }
+
+  // ── Generate mocks from ABIs ──
   const mockResults: MockGenerationResult[] = [];
   const mocksDir = path.join(baseDir, 'mocks');
   const targetsDir = path.join(baseDir, 'targets');
 
-  for (const [name, spec] of Object.entries(config.contracts)) {
-    if (spec.classification !== 'mock') continue;
-    if (!spec.mockInterface) continue;
-
+  for (const [name, spec] of mockContracts) {
     await fs.mkdir(mocksDir, { recursive: true });
 
     try {
-      const result = await generateMockFromInterface(spec.mockInterface, name, configDir);
+      if (!buildOutput) {
+        throw new Error('No build-info available. Run "forge build --build-info" first.');
+      }
+
+      // Extract interface name from the mockInterface path filename
+      const interfaceFileName = path.basename(spec.mockInterface!, '.sol');
+      const abi = findAbiInBuildOutput(buildOutput, interfaceFileName, spec.mockInterface);
+
+      if (!abi || abi.length === 0) {
+        throw new Error(
+          `ABI not found for "${interfaceFileName}" (from ${spec.mockInterface}). ` +
+          `Ensure the interface is compiled in the forge output.`
+        );
+      }
+
+      const result = generateMockFromAbi(abi, name);
       mockResults.push(result);
 
       // Write mock contract
