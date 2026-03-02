@@ -13,6 +13,7 @@ import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
 import { runDictionary } from './dictionary';
 import { runDb } from './db';
+import { runManagers } from './managers';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const packageJson = require('../package.json');
@@ -299,6 +300,22 @@ async function main() {
             const foundryRoot = path.dirname(foundryConfig);
 
             await runDb(foundryRoot, { output: opts.output, forceBuild: !!opts.forceBuild });
+        });
+
+    program
+        .command('managers <config-path>')
+        .description('Generate manager contracts from setup-config-spec.json for N>1 relations')
+        .option('-o, --output-dir <path>', 'Output directory for generated files (defaults to test/recon relative to config)')
+        .option('--scaffold', 'Generate the complete recon suite (Setup.sol, TargetFunctions.sol, configs, etc.)')
+        .action(async (configPath, opts) => {
+            const resolvedConfig = path.isAbsolute(configPath)
+                ? configPath
+                : path.resolve(process.cwd(), configPath);
+
+            await runManagers(resolvedConfig, {
+                outputDir: opts.outputDir,
+                scaffold: !!opts.scaffold,
+            });
         });
 
     program

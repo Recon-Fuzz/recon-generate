@@ -13,6 +13,10 @@ import { managersTargetsTemplate } from "./targets/managers-targets";
 import { targetsTemplate } from "./targets/targets";
 import { selectorStorageTemplate } from "./selector-storage";
 import { readmeTemplate } from "./readme";
+import { contractManagerTemplate } from "./managers/contract-manager";
+import { contractManagersTargetsTemplate } from "./managers/managers-handler-targets";
+import { scaffoldSetupTemplate } from "./managers/scaffold-setup";
+import { scaffoldTargetFunctionsTemplate } from "./managers/scaffold-target-functions";
 
 export {
   echidnaConfigTemplate,
@@ -30,4 +34,8 @@ export {
   targetsTemplate,
   selectorStorageTemplate,
   readmeTemplate,
+  contractManagerTemplate,
+  contractManagersTargetsTemplate,
+  scaffoldSetupTemplate,
+  scaffoldTargetFunctionsTemplate,
 };
