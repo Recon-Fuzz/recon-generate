@@ -46,6 +46,12 @@ export async function loadLinkingConfig(
   return null;
 }
 
+/** Built-in pool groups that are always available in the harness. */
+const BUILTIN_POOLS: LinkingGroup[] = [
+  { name: "actor", type: "address", expr: "_getActor()", from: ["setup.actors"] },
+  { name: "asset", type: "address", expr: "_getAsset()", from: ["setup.assets"] },
+];
+
 /** Resolve a source name to its expression and type from groups or composites. */
 function resolveSource(
   sourceName: string,
@@ -56,6 +62,9 @@ function resolveSource(
   if (g) return { expr: g.expr, type: g.type };
   const c = composites.find((x) => x.name === sourceName);
   if (c) return { expr: c.expr, type: c.type };
+  // Fall back to built-in pools (actor, asset)
+  const b = BUILTIN_POOLS.find((x) => x.name === sourceName);
+  if (b) return { expr: b.expr, type: b.type };
   return null;
 }
 
