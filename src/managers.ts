@@ -211,6 +211,7 @@ export function resolveParam(
   paramName: string,
   spec: ParamSpec,
   managedContracts: Set<string>,
+  actors?: Array<{ name: string }>,
 ): ResolvedParam {
   const solType = inferSolType(spec);
   const passthrough = isPassthroughKind(spec.kind);
@@ -219,8 +220,20 @@ export function resolveParam(
     case 'asset':
       return { name: paramName, solExpr: '_getAsset()', solType: 'address', isPassthrough: passthrough };
 
-    case 'actor':
+    case 'actor': {
+      // Parse actor name from description: "Actor: FeeRecipient" → "FeeRecipient"
+      const actorMatch = spec.description.match(/^Actor:\s*(.+)/);
+      if (actorMatch && actors) {
+        const actorName = actorMatch[1].trim();
+        const actorIdx = actors.findIndex(a => a.name === actorName);
+        if (actorIdx >= 0) {
+          // Matches the address encoding in scaffold-setup.ts: address(0x{index}1)
+          return { name: paramName, solExpr: `address(0x${actorIdx}1)`, solType: 'address', isPassthrough: false };
+        }
+      }
+      // Fallback: generic actor
       return { name: paramName, solExpr: '_getActor()', solType: 'address', isPassthrough: passthrough };
+    }
 
     case 'contractAddress': {
       // Extract contract name from description: "Address of SomeContract"
@@ -494,7 +507,7 @@ export function buildTemplateContext(
 
   // Resolve flat params
   const flatParams: ResolvedParam[] = flat.map(name =>
-    resolveParam(name, args[name], managedContracts)
+    resolveParam(name, args[name], managedContracts, config.actors)
   );
 
   // Build struct groups with passthrough info
@@ -503,7 +516,7 @@ export function buildTemplateContext(
     structGroups.push({
       prefix,
       members: members.map(m => {
-        const resolved = resolveParam(m.paramName, m.spec, managedContracts);
+        const resolved = resolveParam(m.paramName, m.spec, managedContracts, config.actors);
         return {
           field: m.field,
           solExpr: resolved.solExpr,
@@ -635,6 +648,7 @@ function buildSingletonConstructorArgs(
   managedContracts: Set<string>,
   buildOutput?: any,
   symbolsInfo?: SymbolsInfo,
+  actors?: Array<{ name: string }>,
 ): string {
   const args = contractSpec.constructorArgs || {};
   if (Object.keys(args).length === 0) return '';
@@ -667,14 +681,14 @@ function buildSingletonConstructorArgs(
           if (typeInfo?.typeName) {
             // Build proper struct literal
             const memberParts = group.map(m => {
-              const resolved = resolveParam(m.paramName, m.spec, managedContracts);
+              const resolved = resolveParam(m.paramName, m.spec, managedContracts, actors);
               return `${m.field}: ${resolved.solExpr}`;
             }).join(', ');
             parts.push(`${typeInfo.typeName}({${memberParts}})`);
           } else {
             // Fallback: TODO marker with hints
             const memberHints = group.map(m => {
-              const resolved = resolveParam(m.paramName, m.spec, managedContracts);
+              const resolved = resolveParam(m.paramName, m.spec, managedContracts, actors);
               return `.${m.field} = ${resolved.solExpr}`;
             }).join(', ');
             parts.push(`0 /* TODO(LLM): struct ${prefix} -- { ${memberHints} } */`);
@@ -684,7 +698,7 @@ function buildSingletonConstructorArgs(
         continue;
       }
     } else {
-      const resolved = resolveParam(key, args[key], managedContracts);
+      const resolved = resolveParam(key, args[key], managedContracts, actors);
       parts.push(resolved.isPassthrough && resolved.solExpr.includes('TODO') ? `0 /* TODO(LLM): ${key} */` : resolved.solExpr);
     }
     i++;
@@ -1082,7 +1096,7 @@ async function generateScaffold(
       name,
       camelName: camel(name),
       file,
-      ctorArgs: buildSingletonConstructorArgs(name, spec, managedContracts, buildOutput, symbolsInfo),
+      ctorArgs: buildSingletonConstructorArgs(name, spec, managedContracts, buildOutput, symbolsInfo, config.actors),
       classification: spec.classification,
       dependsOnManaged: singletonDependsOnManaged(spec, managedContracts),
     });
