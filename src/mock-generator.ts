@@ -31,9 +31,21 @@ interface AbiParam {
 
 // ── Helpers for target function generation ──
 
-function processType(param: AbiParam): string {
-  if (param.type.startsWith('tuple')) {
-    return param.internalType?.replace('struct ', '').replace('.', '_') || param.type;
+/**
+ * Process an ABI param type for use in target function signatures.
+ * All struct types must be qualified with the mock contract name because
+ * abi-to-mock defines struct types inside the mock contract.
+ * e.g. "struct ExitPostExpReturnParams" → "PendleRouter.ExitPostExpReturnParams"
+ * e.g. "struct IPAllActionV3.ExitPostExpReturnParams" → "PendleRouter.ExitPostExpReturnParams"
+ */
+function processType(param: AbiParam, mockName: string): string {
+  if (param.type.startsWith('tuple') && param.internalType) {
+    const cleaned = param.internalType.replace('struct ', '');
+    // Extract just the struct name (strip any interface/contract prefix)
+    const dotIdx = cleaned.indexOf('.');
+    const structLocalName = dotIdx > 0 ? cleaned.slice(dotIdx + 1) : cleaned;
+    // Always qualify with mock name — abi-to-mock puts structs inside the mock contract
+    return `${mockName}.${structLocalName}`;
   }
   return param.type;
 }
@@ -50,7 +62,7 @@ function typeWithMemory(type: string): string {
 // ── Target functions generation (abi-to-mock doesn't generate these) ──
 
 function generateMockTargetsFromAbi(
-  abi: AbiFunction[],
+  functions: AbiFunction[],
   mockName: string,
   camelName: string,
   snakeName: string,
@@ -71,8 +83,8 @@ function generateMockTargetsFromAbi(
   lines.push('    Properties');
   lines.push('{');
 
-  // Generate a target for each view/pure function's setter
-  const viewFunctions = abi.filter(
+  // Generate a target for each function with outputs (setter for mock return values)
+  const viewFunctions = functions.filter(
     f => f.type === 'function' && f.outputs && f.outputs.length > 0
   );
 
@@ -81,7 +93,7 @@ function generateMockTargetsFromAbi(
 
     // Build setter params matching abi-to-mock's convention: _value0, _value1, ...
     const setterParams = func.outputs.map((o, i) => {
-      const type = processType(o);
+      const type = processType(o, mockName);
       return `${typeWithMemory(type)} _value${i}`;
     }).join(', ');
 

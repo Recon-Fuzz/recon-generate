@@ -17,6 +17,13 @@ import {AssetManager} from "@recon/AssetManager.sol";
 // Helpers
 import {Utils} from "@recon/Utils.sol";
 
+{{#if setupExtraImports.length}}
+// Shared types
+{{#each setupExtraImports}}
+{{{this}}}
+{{/each}}
+
+{{/if}}
 // Contract Managers
 {{#each managers}}
 import { {{managerName}} } from "./managers/{{managerName}}.sol";
@@ -59,9 +66,13 @@ abstract contract Setup is
 {{#each assets}}
         _newAsset({{decimals}}); // {{name}} ({{role}})
 {{/each}}
+{{#if multiAsset}}
+        // Switch back to the first asset for contract deployment
+        _switchAsset(0);
+{{/if}}
 
         // --- Deploy singletons --- //
-{{#each singletons}}
+{{#each singletonsBeforeManaged}}
 {{#if file}}
         {{camelName}} = new {{name}}({{ctorArgs}});
 {{else}}
@@ -72,8 +83,20 @@ abstract contract Setup is
 
         // --- Deploy initial managed instances --- //
 {{#each managers}}
-        _new{{contractName}}({{{unresolvedCallArgs unresolvedParams}}});
+        _new{{contractName}}({{{callerCallArgs}}});
 {{/each}}
+
+{{#if singletonsAfterManaged.length}}
+        // --- Deploy singletons that depend on managed contracts --- //
+{{#each singletonsAfterManaged}}
+{{#if file}}
+        {{camelName}} = new {{name}}({{ctorArgs}});
+{{else}}
+        // TODO(LLM): Deploy {{name}}
+        // {{camelName}} = new {{name}}();
+{{/if}}
+{{/each}}
+{{/if}}
 
         // --- Post-deploy wiring --- //
         // TODO(LLM): Add approvals, registrations, role grants, etc.
@@ -85,15 +108,13 @@ abstract contract Setup is
     /// === MODIFIERS === ///
 
     modifier asAdmin {
-        vm.startPrank(address(this));
+        vm.prank(address(this));
         _;
-        vm.stopPrank();
     }
 
     modifier asActor {
-        vm.startPrank(address(_getActor()));
+        vm.prank(address(_getActor()));
         _;
-        vm.stopPrank();
     }
 }
 `, { noEscape: true });

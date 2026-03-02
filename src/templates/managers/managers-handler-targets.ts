@@ -24,8 +24,8 @@ abstract contract ContractManagersTargets is
     }
 
     /// @dev Deploy a new {{contractName}} and add it to the tracked set
-    function add_new_{{snakeName}}({{{targetNewFuncParams unresolvedParams}}}) public {
-        _new{{contractName}}({{{unresolvedCallArgs unresolvedParams}}});
+    function add_new_{{snakeName}}() public {
+        _new{{contractName}}({{{callerCallArgs}}});
     }
 
 {{/each}}
