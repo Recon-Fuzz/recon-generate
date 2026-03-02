@@ -13,6 +13,7 @@ import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
 import { runDictionary } from './dictionary';
 import { runDb } from './db';
+import { runManagers } from './managers';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const packageJson = require('../package.json');
@@ -105,7 +106,8 @@ async function main() {
         .option('--list', 'List available contracts/functions (after filters) and exit')
         .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
         .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
-        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)');
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('--linking <path>', 'Path to recon-linking.json for clamped handler generation');
 
     program
         .command('coverage')
@@ -302,6 +304,24 @@ async function main() {
         });
 
     program
+        .command('managers <config-path>')
+        .description('Generate manager contracts from setup-config-spec.json for N>1 relations')
+        .option('-o, --output-dir <path>', 'Output directory for generated files (defaults to test/recon relative to config)')
+        .option('--scaffold', 'Generate the complete recon suite (Setup.sol, TargetFunctions.sol, configs, etc.)')
+        .option('--forge-out <dir>', 'Forge output directory for ABI extraction (default: "out")')
+        .action(async (configPath, opts) => {
+            const resolvedConfig = path.isAbsolute(configPath)
+                ? configPath
+                : path.resolve(process.cwd(), configPath);
+
+            await runManagers(resolvedConfig, {
+                outputDir: opts.outputDir,
+                scaffold: !!opts.scaffold,
+                forgeOut: opts.forgeOut,
+            });
+        });
+
+    program
         .command('wake')
         .description('Generate Python fuzzing suite using Wake framework')
         .option('--include <spec>', 'Include filter: e.g. "A,B:{foo(uint256)|bar(address)},C"')
@@ -396,6 +416,10 @@ async function main() {
                     ? path.join(foundryRoot, reconDefaultName)
                     : path.join(foundryRoot, '.recon', reconDefaultName));
 
+            const linkingPath = opts.linking
+                ? (path.isAbsolute(opts.linking) ? opts.linking : path.join(workspaceRoot, opts.linking))
+                : undefined;
+
             const generator = new ReconGenerator(foundryRoot, {
                 suiteDir,
                 reconConfigPath: reconPath,
@@ -413,6 +437,7 @@ async function main() {
                 coverage: !!opts.coverage,
                 params: !!opts.params,
                 foundryConfig: forgeConfig,
+                linkingConfigPath: linkingPath,
             });
 
             if (opts.list) {

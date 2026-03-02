@@ -63,6 +63,7 @@ export interface FunctionDefinitionParams {
   ast?: ASTNode;
   code?: string;
   overloadIndex?: number; // used for distinguishing overloaded functions
+  instanceExpr?: string;  // override instance access expression, e.g. "BorrowController(borrowController)" for managed contracts
 }
 
 export enum CallType {
@@ -131,4 +132,43 @@ export interface FoundryConfig {
   out: string;
   libs: string[];
   remappings: string[];
+}
+
+// ── Linking types ──
+
+export interface LinkingGroup {
+  kind?: "pool" | "fixed";
+  name: string;
+  type: string;
+  expr: string;
+  from: string[];
+}
+
+export interface LinkingComposite {
+  name: string;
+  type: string;
+  expr: string;
+  uses: string[];
+}
+
+export type LinkingRelation = "exact" | "consume_modulo" | "consume_all_but";
+
+export interface ParameterLabel {
+  source: string;
+  relation: LinkingRelation;
+}
+
+export interface LinkingConfig {
+  version: string;
+  groups: LinkingGroup[];
+  composites: LinkingComposite[];
+  links: Record<string, Record<string, Record<string, ParameterLabel[]>>>;
+}
+
+export interface ClampedFunctionDef {
+  unclampedName: string;       // e.g. "borrowController_depositCollateral"
+  clampedName: string;         // e.g. "borrowController_depositCollateral_clamped"
+  entropyParams: string[];     // e.g. ["uint256 entropy_amount", "uint32 _unclamped_0"]
+  bodyLines: string[];         // e.g. ["address borrower = _getActor();", ...]
+  callArgs: string[];          // e.g. ["borrower", "collateralToken", "amount"]
 }

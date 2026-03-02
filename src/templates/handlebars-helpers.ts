@@ -5,6 +5,7 @@ import {
   ParamDefinition,
   Mode,
   FunctionDefinitionParams,
+  ClampedFunctionDef,
 } from "../types";
 
 function capitalizeFirstLetter(string: string) {
@@ -135,9 +136,9 @@ export function registerHelpers(handlebars: typeof Handlebars) {
 
   handlebars.registerHelper(
     "functionDefinition",
-    function ({ contractName, abi, actor, mode, overloadIndex }) {
+    function ({ contractName, abi, actor, mode, overloadIndex, instanceExpr }) {
       const funcPrefix = camel(contractName); // For function names: fB_method
-      const instanceVar = safeInstanceName(contractName); // For instance access: _fB.method
+      const instanceVar = instanceExpr || safeInstanceName(contractName); // For instance access: _fB.method or ContractType(addr) for managed
       let modifiers = [] as string[];
 
       // Use constant from SelectorStorage
@@ -268,6 +269,26 @@ export function registerHelpers(handlebars: typeof Handlebars) {
       ${hasOutputs ? "  " : "  "}}
     }`;
       }
+    }
+  );
+
+  handlebars.registerHelper(
+    "clampedFunctionDefinition",
+    function (def: ClampedFunctionDef) {
+      const paramStr = def.entropyParams.join(", ");
+      const bodyStr = def.bodyLines.map((l) => `        ${l}`).join("\n");
+      const callStr = def.callArgs.join(", ");
+
+      let body = "";
+      if (bodyStr.trim()) {
+        body = `\n${bodyStr}\n        `;
+      } else {
+        body = "\n        ";
+      }
+
+      return `
+    function ${def.clampedName}(${paramStr}) internal {${body}${def.unclampedName}(${callStr});
+    }`;
     }
   );
 }

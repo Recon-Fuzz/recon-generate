@@ -2,7 +2,7 @@ import * as path from "path";
 import * as fs from "fs/promises";
 import { pascal } from "case";
 import * as templates from "./templates";
-import { FunctionDefinitionParams, ContractMetadata } from "./types";
+import { FunctionDefinitionParams, ContractMetadata, ClampedFunctionDef } from "./types";
 import { resolveExtraImports, SymbolsInfo } from "./utils";
 
 export class TemplateManager {
@@ -90,6 +90,7 @@ export class TemplateManager {
     separatedByContract: Record<string, FunctionDefinitionParams[]>,
     allContractNames: string[],
     symbolsInfo?: SymbolsInfo,
+    clampedByContract?: Record<string, ClampedFunctionDef[]>,
   ): Promise<void> {
     const contractsForSetup = enabledContracts.map((contract) => ({
       ...contract,
@@ -219,10 +220,12 @@ export class TemplateManager {
       );
       const contractPath = functions.length > 0 ? functions[0].contractPath : "";
       const importedPaths = contractPath ? [contractPath] : [];
+      const clampedFunctions = clampedByContract?.[contractName] ?? [];
       files[targetPath] = templates.targetsTemplate({
         contractName,
         path: contractPath,
         functions,
+        clampedFunctions,
         extraImports: symbolsInfo ? resolveExtraImports(importedPaths, functions, symbolsInfo) : [],
       });
     }
