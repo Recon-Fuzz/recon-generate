@@ -5,8 +5,10 @@ import { contractManagerTemplate } from './templates/managers/contract-manager';
 import { contractManagersTargetsTemplate } from './templates/managers/managers-handler-targets';
 import { scaffoldSetupTemplate } from './templates/managers/scaffold-setup';
 import { scaffoldTargetFunctionsTemplate } from './templates/managers/scaffold-target-functions';
+import { targetsTemplate } from './templates/targets/targets';
 import { generateMockFromAbi, findAbiInBuildOutput, MockGenerationResult } from './mock-generator';
 import { loadLatestBuildInfo, buildExportedSymbolsMap, SymbolsInfo } from './utils';
+import { Actor, Mode, Abi, FunctionDefinitionParams, ReconConfigContract } from './types';
 import {
   beforeAfterTemplate,
   propertiesTemplate,
@@ -16,6 +18,7 @@ import {
   doomsdayTargetsTemplate,
   echidnaConfigTemplate,
   medusaConfigTemplate,
+  selectorStorageTemplate,
 } from './templates';
 
 // ── Types for the setup-config-spec.json ──
@@ -926,6 +929,9 @@ async function generateScaffold(
   const mocksDir = path.join(baseDir, 'mocks');
   const targetsDir = path.join(baseDir, 'targets');
 
+  // Accumulate all FunctionDefinitionParams for SelectorStorage generation
+  const allFunctionParams: FunctionDefinitionParams[] = [];
+
   for (const [name, spec] of mockContracts) {
     await fs.mkdir(mocksDir, { recursive: true });
 
@@ -957,6 +963,103 @@ async function generateScaffold(
       console.log(`  + ${path.relative(configDir, mockTargetsPath)}`);
     } catch (e: any) {
       console.warn(`  Warning: Failed to generate mock for ${name}: ${e.message}`);
+    }
+  }
+
+  // ── Generate target files for managed "full" contracts ──
+  const managedTargetNames: string[] = [];
+
+  // Load recon.json for function configs
+  const reconJsonPath = path.join(configDir, 'recon.json');
+  let reconConfig: Record<string, ReconConfigContract> = {};
+  try {
+    const reconRaw = await fs.readFile(reconJsonPath, 'utf-8');
+    reconConfig = JSON.parse(reconRaw);
+  } catch {
+    // recon.json not found — skip managed target generation
+  }
+
+  if (buildOutput && Object.keys(reconConfig).length > 0) {
+    for (const ctx of managerContexts) {
+      if (ctx.isMock) continue; // mocks already have targets from mock-generator
+
+      const spec = config.contracts[ctx.contractName];
+      if (!spec || spec.classification !== 'full') continue;
+
+      // Find recon.json entry for this contract (key format: "out/ContractName.sol/ContractName.json")
+      const reconKey = Object.keys(reconConfig).find(k =>
+        k.includes(`/${ctx.contractName}.sol/${ctx.contractName}.json`)
+      );
+      if (!reconKey) continue;
+
+      const reconEntry = reconConfig[reconKey];
+      if (reconEntry.enabled === false || !reconEntry.functions?.length) continue;
+
+      // Look up contract ABI from build-info
+      const contracts = buildOutput.contracts || {};
+      let contractAbi: Abi[] | null = null;
+      for (const [filePath, fileContracts] of Object.entries<any>(contracts)) {
+        if (spec.file && !filePath.endsWith(spec.file)) continue;
+        const data = fileContracts?.[ctx.contractName];
+        if (data?.abi) {
+          contractAbi = data.abi;
+          break;
+        }
+      }
+      if (!contractAbi) continue;
+
+      // Build FunctionDefinitionParams for each function in recon.json
+      const instanceExpr = `${ctx.contractName}(${ctx.camelName})`;
+      const fnParams: FunctionDefinitionParams[] = [];
+
+      for (const fnCfg of reconEntry.functions) {
+        const fnName = fnCfg.signature.split('(')[0];
+        const fnAbi = contractAbi.find((item: any) => {
+          if (item.type !== 'function' || item.name !== fnName) return false;
+          // Match by signature: try both raw types and internalType (struct names)
+          const rawInputs = (item.inputs || []).map((i: any) => i.type);
+          const richInputs = (item.inputs || []).map((i: any) =>
+            i.internalType && i.internalType.startsWith('struct ')
+              ? i.internalType.replace(/^struct\s+/, '')
+              : i.type
+          );
+          const rawSig = `${item.name}(${rawInputs.join(',')})`;
+          const richSig = `${item.name}(${richInputs.join(',')})`;
+          return rawSig === fnCfg.signature || richSig === fnCfg.signature;
+        }) as Abi | undefined;
+
+        if (!fnAbi) continue;
+
+        fnParams.push({
+          contractName: ctx.contractName,
+          contractPath: spec.file,
+          functionName: fnAbi.name!,
+          abi: fnAbi,
+          actor: (fnCfg.actor as Actor) || Actor.ACTOR,
+          mode: (fnCfg.mode as Mode) || Mode.NORMAL,
+          separated: true,
+          sig: fnCfg.signature,
+          instanceExpr,
+        });
+      }
+
+      if (fnParams.length === 0) continue;
+
+      // Generate target file using the standard targets template
+      const targetContent = targetsTemplate({
+        contractName: ctx.contractName,
+        path: spec.file,
+        functions: fnParams,
+        extraImports: [],
+      });
+
+      await fs.mkdir(targetsDir, { recursive: true });
+      const targetPath = path.join(targetsDir, `${pascal(ctx.contractName)}Targets.sol`);
+      await fs.writeFile(targetPath, targetContent);
+      console.log(`  + ${path.relative(configDir, targetPath)}`);
+
+      managedTargetNames.push(ctx.contractName);
+      allFunctionParams.push(...fnParams);
     }
   }
 
@@ -1033,7 +1136,10 @@ async function generateScaffold(
   console.log(`  + ${path.relative(configDir, setupPath)}`);
 
   // Generate TargetFunctions.sol
-  const tfContent = scaffoldTargetFunctionsTemplate({ mocks: mockResults });
+  const tfContent = scaffoldTargetFunctionsTemplate({
+    mocks: mockResults,
+    managedTargets: managedTargetNames.map(name => ({ name })),
+  });
   const tfPath = path.join(baseDir, 'TargetFunctions.sol');
   await fs.writeFile(tfPath, tfContent);
   console.log(`  + ${path.relative(configDir, tfPath)}`);
@@ -1086,8 +1192,10 @@ async function generateScaffold(
   await fs.writeFile(medusaPath, medusaContent);
   console.log(`  + medusa.json`);
 
-  // Generate empty SelectorStorage.sol
-  const ssContent = `// SPDX-License-Identifier: GPL-2.0
+  // Generate SelectorStorage.sol with constants for all target functions
+  const ssContent = allFunctionParams.length > 0
+    ? selectorStorageTemplate({ functions: allFunctionParams })
+    : `// SPDX-License-Identifier: GPL-2.0
 pragma solidity ^0.8.0;
 
 /// @notice Selector constants for operation tracking

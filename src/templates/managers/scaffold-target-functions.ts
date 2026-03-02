@@ -21,12 +21,16 @@ import {ManagersTargets} from "./targets/ManagersTargets.sol";
 {{#each mocks}}
 import { {{mockName}}Targets } from "./targets/{{mockName}}Targets.sol";
 {{/each}}
+{{#each managedTargets}}
+import { {{pascal name}}Targets } from "./targets/{{pascal name}}Targets.sol";
+{{/each}}
 
 abstract contract TargetFunctions is
     ContractManagersTargets,
     DoomsdayTargets,
     ManagersTargets{{#each mocks}},
-    {{mockName}}Targets{{/each}}
+    {{mockName}}Targets{{/each}}{{#each managedTargets}},
+    {{pascal name}}Targets{{/each}}
 {
     /// CUSTOM TARGET FUNCTIONS - Add your own target functions here ///
 

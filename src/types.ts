@@ -63,6 +63,7 @@ export interface FunctionDefinitionParams {
   ast?: ASTNode;
   code?: string;
   overloadIndex?: number; // used for distinguishing overloaded functions
+  instanceExpr?: string;  // override instance access expression, e.g. "BorrowController(borrowController)" for managed contracts
 }
 
 export enum CallType {

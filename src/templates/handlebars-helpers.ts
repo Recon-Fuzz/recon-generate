@@ -135,9 +135,9 @@ export function registerHelpers(handlebars: typeof Handlebars) {
 
   handlebars.registerHelper(
     "functionDefinition",
-    function ({ contractName, abi, actor, mode, overloadIndex }) {
+    function ({ contractName, abi, actor, mode, overloadIndex, instanceExpr }) {
       const funcPrefix = camel(contractName); // For function names: fB_method
-      const instanceVar = safeInstanceName(contractName); // For instance access: _fB.method
+      const instanceVar = instanceExpr || safeInstanceName(contractName); // For instance access: _fB.method or ContractType(addr) for managed
       let modifiers = [] as string[];
 
       // Use constant from SelectorStorage
