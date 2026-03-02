@@ -8,7 +8,8 @@ import { scaffoldTargetFunctionsTemplate } from './templates/managers/scaffold-t
 import { targetsTemplate } from './templates/targets/targets';
 import { generateMockFromAbi, findAbiInBuildOutput, MockGenerationResult } from './mock-generator';
 import { loadLatestBuildInfo, buildExportedSymbolsMap, SymbolsInfo } from './utils';
-import { Actor, Mode, Abi, FunctionDefinitionParams, ReconConfigContract } from './types';
+import { Actor, Mode, Abi, FunctionDefinitionParams, ReconConfigContract, ClampedFunctionDef } from './types';
+import { loadLinkingConfig, buildClampedFunctions } from './linking';
 import {
   beforeAfterTemplate,
   propertiesTemplate,
@@ -993,6 +994,9 @@ async function generateScaffold(
     // recon.json not found — skip managed target generation
   }
 
+  // Collect function params per contract first, then build clamped functions
+  const fnParamsByContract: Record<string, { ctx: any; spec: ContractSpec; fnParams: FunctionDefinitionParams[] }> = {};
+
   if (buildOutput && Object.keys(reconConfig).length > 0) {
     for (const ctx of managerContexts) {
       if (ctx.isMock) continue; // mocks already have targets from mock-generator
@@ -1058,23 +1062,43 @@ async function generateScaffold(
       }
 
       if (fnParams.length === 0) continue;
-
-      // Generate target file using the standard targets template
-      const targetContent = targetsTemplate({
-        contractName: ctx.contractName,
-        path: spec.file,
-        functions: fnParams,
-        extraImports: [],
-      });
-
-      await fs.mkdir(targetsDir, { recursive: true });
-      const targetPath = path.join(targetsDir, `${pascal(ctx.contractName)}Targets.sol`);
-      await fs.writeFile(targetPath, targetContent);
-      console.log(`  + ${path.relative(configDir, targetPath)}`);
-
-      managedTargetNames.push(ctx.contractName);
-      allFunctionParams.push(...fnParams);
+      fnParamsByContract[ctx.contractName] = { ctx, spec, fnParams };
     }
+  }
+
+  // Load optional linking config for clamped handler generation
+  const linkingConfig = await loadLinkingConfig(configDir, '');
+  let clampedByContract: Record<string, ClampedFunctionDef[]> = {};
+  if (linkingConfig && Object.keys(fnParamsByContract).length > 0) {
+    const separatedByContract: Record<string, FunctionDefinitionParams[]> = {};
+    for (const [contractName, data] of Object.entries(fnParamsByContract)) {
+      separatedByContract[contractName] = data.fnParams;
+    }
+    clampedByContract = buildClampedFunctions(linkingConfig, separatedByContract, [], []);
+    const totalClamped = Object.values(clampedByContract).flat().length;
+    if (totalClamped > 0) {
+      console.log(`  Built ${totalClamped} clamped handler(s) from linking config`);
+    }
+  }
+
+  // Generate target files for each managed contract
+  for (const [contractName, { ctx, spec, fnParams }] of Object.entries(fnParamsByContract)) {
+    const clampedFunctions = clampedByContract[contractName] ?? [];
+    const targetContent = targetsTemplate({
+      contractName: ctx.contractName,
+      path: spec.file,
+      functions: fnParams,
+      clampedFunctions,
+      extraImports: [],
+    });
+
+    await fs.mkdir(targetsDir, { recursive: true });
+    const targetPath = path.join(targetsDir, `${pascal(ctx.contractName)}Targets.sol`);
+    await fs.writeFile(targetPath, targetContent);
+    console.log(`  + ${path.relative(configDir, targetPath)}`);
+
+    managedTargetNames.push(ctx.contractName);
+    allFunctionParams.push(...fnParams);
   }
 
   // ── Build singletons and determine deployment order ──
