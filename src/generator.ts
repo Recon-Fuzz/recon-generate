@@ -5,7 +5,7 @@ import AbiToMock from 'abi-to-mock';
 import parser from '@solidity-parser/parser';
 import { TemplateManager } from './templateManager';
 import { buildCoverageMap, collectFunctions } from './processor';
-import { Actor, ContractMetadata, FoundryConfig, Mode, ReconConfigContract, ReconConfigFunction } from './types';
+import { Actor, ClampedFunctionDef, ContractMetadata, FoundryConfig, Mode, ReconConfigContract, ReconConfigFunction } from './types';
 import { fileExists, getEnvPath, getFoundryConfig, loadLatestBuildInfo, buildExportedSymbolsMap, SymbolsInfo } from './utils';
 import { SourceUnit } from 'solc-typed-ast';
 import { buildInputParamsMap } from './inputParams';
@@ -32,6 +32,7 @@ export interface GeneratorOptions {
     coverage?: boolean;
     params?: boolean;
     foundryConfig?: FoundryConfig;
+    linkingConfigPath?: string;
 }
 
 export class ReconGenerator {
@@ -738,6 +739,28 @@ export class ReconGenerator {
 
         const collected = collectFunctions(filteredContracts, reconConfig);
 
+        // Load optional linking config for clamped handler generation
+        const { loadLinkingConfig, buildClampedFunctions } = await import('./linking');
+        const linkingConfig = await loadLinkingConfig(
+            this.foundryRoot,
+            this.options.suiteNameSnake,
+            this.options.linkingConfigPath
+        );
+
+        let clampedByContract: Record<string, ClampedFunctionDef[]> = {};
+        if (linkingConfig) {
+            clampedByContract = buildClampedFunctions(
+                linkingConfig,
+                collected.separatedByContract,
+                collected.adminFunctions,
+                collected.nonSeparatedFunctions
+            );
+            this.logDebug('Built clamped functions', {
+                contracts: Object.keys(clampedByContract).length,
+                total: Object.values(clampedByContract).flat().length,
+            });
+        }
+
         if (this.options.params) {
             if (!sourceUnits || sourceUnits.length === 0) {
                 console.warn('Input params map requested but no source units were available; skipping params file.');
@@ -773,6 +796,7 @@ export class ReconGenerator {
             collected.separatedByContract,
             collected.allContractNames,
             symbolsInfo,
+            clampedByContract,
         );
     }
 

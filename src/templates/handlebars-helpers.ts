@@ -5,6 +5,7 @@ import {
   ParamDefinition,
   Mode,
   FunctionDefinitionParams,
+  ClampedFunctionDef,
 } from "../types";
 
 function capitalizeFirstLetter(string: string) {
@@ -268,6 +269,26 @@ export function registerHelpers(handlebars: typeof Handlebars) {
       ${hasOutputs ? "  " : "  "}}
     }`;
       }
+    }
+  );
+
+  handlebars.registerHelper(
+    "clampedFunctionDefinition",
+    function (def: ClampedFunctionDef) {
+      const paramStr = def.entropyParams.join(", ");
+      const bodyStr = def.bodyLines.map((l) => `        ${l}`).join("\n");
+      const callStr = def.callArgs.join(", ");
+
+      let body = "";
+      if (bodyStr.trim()) {
+        body = `\n${bodyStr}\n        `;
+      } else {
+        body = "\n        ";
+      }
+
+      return `
+    function ${def.clampedName}(${paramStr}) internal {${body}${def.unclampedName}(${callStr});
+    }`;
     }
   );
 }

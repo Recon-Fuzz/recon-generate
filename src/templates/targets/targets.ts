@@ -31,6 +31,13 @@ abstract contract {{pascal contractName}}Targets is
 
 
     /// AUTO GENERATED TARGET FUNCTIONS - WARNING: DO NOT DELETE OR MODIFY THIS LINE ///
+{{#if clampedFunctions.length}}
+
+    /// AUTO GENERATED CLAMPED HANDLERS ///
+{{#each clampedFunctions}}
+{{clampedFunctionDefinition this}}
+{{/each}}
+{{/if}}
 {{#each functions}}
 {{functionDefinition this}}
 {{/each}}

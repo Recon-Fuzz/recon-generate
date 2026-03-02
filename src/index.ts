@@ -106,7 +106,8 @@ async function main() {
         .option('--list', 'List available contracts/functions (after filters) and exit')
         .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
         .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
-        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)');
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('--linking <path>', 'Path to recon-linking.json for clamped handler generation');
 
     program
         .command('coverage')
@@ -415,6 +416,10 @@ async function main() {
                     ? path.join(foundryRoot, reconDefaultName)
                     : path.join(foundryRoot, '.recon', reconDefaultName));
 
+            const linkingPath = opts.linking
+                ? (path.isAbsolute(opts.linking) ? opts.linking : path.join(workspaceRoot, opts.linking))
+                : undefined;
+
             const generator = new ReconGenerator(foundryRoot, {
                 suiteDir,
                 reconConfigPath: reconPath,
@@ -432,6 +437,7 @@ async function main() {
                 coverage: !!opts.coverage,
                 params: !!opts.params,
                 foundryConfig: forgeConfig,
+                linkingConfigPath: linkingPath,
             });
 
             if (opts.list) {
