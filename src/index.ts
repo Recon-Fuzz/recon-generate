@@ -8,6 +8,7 @@ import { runCoverage } from './coverage';
 import { runPaths } from './pathsGenerator';
 import { runInfo } from './info';
 import { fileExists, getFoundryConfig, getFoundryConfigPath } from './utils';
+import * as fs from 'fs';
 import { runLink } from './link';
 import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
@@ -105,7 +106,8 @@ async function main() {
         .option('--list', 'List available contracts/functions (after filters) and exit')
         .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
         .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
-        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)');
+        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('--scaffold <path>', 'Path to contracts-to-scaffold.json (Scout V2 output)');
 
     program
         .command('coverage')
@@ -364,6 +366,29 @@ async function main() {
             const foundryRoot = path.dirname(foundryConfigPath);
 
             const forgeConfig = await getFoundryConfig(foundryRoot);
+
+            // Scout V2: load contracts-to-scaffold.json and merge into include/mock filters
+            if (opts.scaffold) {
+                const scaffoldPath = path.isAbsolute(opts.scaffold)
+                    ? opts.scaffold
+                    : path.resolve(workspaceRoot, opts.scaffold);
+                try {
+                    const scaffoldData = JSON.parse(fs.readFileSync(scaffoldPath, 'utf-8'));
+                    const sourceContracts: string[] = scaffoldData.source_contracts || [];
+                    const mockedContracts: string[] = scaffoldData.mocked_contracts || [];
+                    if (sourceContracts.length) {
+                        const existing = opts.include || '';
+                        opts.include = [existing, sourceContracts.join(',')].filter(Boolean).join(',');
+                    }
+                    if (mockedContracts.length) {
+                        const existing = opts.mock || '';
+                        opts.mock = [existing, mockedContracts.join(',')].filter(Boolean).join(',');
+                    }
+                    console.log(`Scout V2: loaded ${sourceContracts.length} source + ${mockedContracts.length} mock contracts from ${opts.scaffold}`);
+                } catch (err: any) {
+                    console.error(`Scout V2: failed to load scaffold file ${opts.scaffold}: ${err.message}`);
+                }
+            }
 
             const includeFilter = parseFilter(opts.include);
             const excludeFilter = parseFilter(opts.exclude);
