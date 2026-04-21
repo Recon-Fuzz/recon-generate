@@ -17,7 +17,7 @@ import {
   FunctionVisibility
 } from 'solc-typed-ast';
 
-import { getDefinitions, getSignature, getFoundryConfig } from './utils';
+import { getDefinitions, getSignature, getFoundryConfig, findLatestBuildInfoCluster, BuildInfoFile } from './utils';
 import { CallTreeData } from './types';
 import { buildCallTree, CallTreeBuilderContext } from './analyzer/call-tree-builder';
 import { buildAndEmitCFG, getCoverageSummary } from './cfg';
@@ -46,27 +46,64 @@ function findFoundryProject(startDir: string = process.cwd()): string | null {
   return null;
 }
 
-function findBuildInfo(projectDir: string, outDir: string = 'out'): string | null {
+async function findBuildInfoCluster(projectDir: string, outDir: string = 'out'): Promise<BuildInfoFile[] | null> {
   const buildInfoDir = path.join(projectDir, outDir, 'build-info');
   if (!fs.existsSync(buildInfoDir)) return null;
-  
-  const files = fs.readdirSync(buildInfoDir).filter(f => f.endsWith('.json'));
-  if (files.length === 0) return null;
-  
-  // Return the most recent build-info file
-  const sorted = files.sort((a, b) => {
-    const statA = fs.statSync(path.join(buildInfoDir, a));
-    const statB = fs.statSync(path.join(buildInfoDir, b));
-    return statB.mtimeMs - statA.mtimeMs;
-  });
-  
-  return path.join(buildInfoDir, sorted[0]);
+  try {
+    return await findLatestBuildInfoCluster(buildInfoDir);
+  } catch {
+    return null;
+  }
 }
 
 function loadBuildInfo(buildInfoPath: string): any {
   const content = fs.readFileSync(buildInfoPath, 'utf-8');
   const buildInfo = JSON.parse(content);
   return buildInfo.output || buildInfo;
+}
+
+/**
+ * Load and merge build-info output from every file in the cluster.
+ * First-encountered (newest) file wins on per-key collisions in sources/contracts.
+ */
+function loadAndMergeBuildInfoCluster(cluster: BuildInfoFile[]): { astData: any; paths: string[] } {
+  const mergedSources: Record<string, any> = {};
+  const mergedContracts: Record<string, any> = {};
+  const sourceListSet = new Set<string>();
+  const paths: string[] = [];
+
+  for (const file of cluster) {
+    const output = loadBuildInfo(file.path);
+    paths.push(file.path);
+
+    if (output?.sources) {
+      for (const [filePath, src] of Object.entries(output.sources as Record<string, any>)) {
+        if (!mergedSources[filePath]) {
+          mergedSources[filePath] = src;
+        }
+      }
+    }
+    if (output?.contracts) {
+      for (const [filePath, contracts] of Object.entries(output.contracts as Record<string, any>)) {
+        mergedContracts[filePath] = {
+          ...(contracts as any),
+          ...(mergedContracts[filePath] || {}),
+        };
+      }
+    }
+    if (Array.isArray(output?.sourceList)) {
+      for (const s of output.sourceList) sourceListSet.add(s);
+    }
+  }
+
+  return {
+    astData: {
+      sources: mergedSources,
+      contracts: mergedContracts,
+      sourceList: Array.from(sourceListSet),
+    },
+    paths,
+  };
 }
 
 // ============================================================================
@@ -166,16 +203,20 @@ export async function runSourcemap(foundryRoot: string, options: SourcemapOption
 
   const startTime = Date.now();
 
-  // Find build info
-  const buildInfoPath = findBuildInfo(projectDir, forgeOutDir);
-  if (!buildInfoPath) {
+  // Find build-info cluster (handles multi-config runs emitting >1 file).
+  const cluster = await findBuildInfoCluster(projectDir, forgeOutDir);
+  if (!cluster || cluster.length === 0) {
     throw new Error(`No build-info found in ${projectDir}/${forgeOutDir}/build-info/. Run "forge build" first to generate build artifacts.`);
   }
-  
-  console.log(`📂 Found build-info: ${path.basename(buildInfoPath)}`);
-  
-  // Load AST
-  const astData = loadBuildInfo(buildInfoPath);
+
+  if (cluster.length > 1) {
+    console.log(`📂 Found ${cluster.length} build-info files (latest run): ${cluster.map(f => f.name).join(', ')}`);
+  } else {
+    console.log(`📂 Found build-info: ${cluster[0].name}`);
+  }
+
+  // Load and merge AST + contracts across the cluster.
+  const { astData, paths: buildInfoPaths } = loadAndMergeBuildInfoCluster(cluster);
   const reader = new ASTReader();
   const skipPatterns = ['forge-std/', 'lib/forge-std/'];
   const filteredSources: any = {};
@@ -251,8 +292,15 @@ export async function runSourcemap(foundryRoot: string, options: SourcemapOption
   console.log(`${'─'.repeat(60)}`);
   
   const { loadBuildInfoSourceMaps, generateBranchMapping } = await import('./cfg/sourcemap');
-  
-  const sourceMaps = loadBuildInfoSourceMaps(buildInfoPath);
+
+  // Merge source maps from every cluster file. First-encountered (newest) wins.
+  const sourceMaps = new Map<string, { bytecode: string; sourceMap: string; sourceFile: string }>();
+  for (const p of buildInfoPaths) {
+    const perFileMaps = loadBuildInfoSourceMaps(p);
+    for (const [name, data] of perFileMaps) {
+      if (!sourceMaps.has(name)) sourceMaps.set(name, data);
+    }
+  }
   const contractsToProcess = Array.from(sourceMaps.keys()).filter(name => {
     const mapData = sourceMaps.get(name);
     return mapData && mapData.sourceFile.startsWith('src/');

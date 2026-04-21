@@ -72,11 +72,23 @@ async function ensureBuild(foundryRoot: string, forceBuild: boolean): Promise<vo
 }
 
 /**
- * Load the latest build-info JSON file from .recon/out/build-info.
+ * Load the latest build-info cluster from .recon/out/build-info.
+ *
+ * A single `forge build` run may emit multiple build-info files (one per compiler
+ * config). Files are clustered by mtime proximity and their outputs are merged:
+ * output.contracts + output.sources + input.sources. First-encountered (newest)
+ * file wins on key collisions.
  */
-function loadBuildInfoRaw(foundryRoot: string): { raw: any; output: any; compilerVersion: string } {
+function loadBuildInfoRaw(foundryRoot: string): {
+    output: any;
+    inputSources: Record<string, { content?: string }>;
+    compilerVersion: string;
+} {
     const buildInfoDir = path.join(foundryRoot, '.recon', 'out', 'build-info');
 
+    // Reuse the shared helper synchronously via readdirSync/statSync so we don't
+    // change this function's signature. findLatestBuildInfoCluster is async; the
+    // logic is simple enough to inline here for the sync path.
     let files: { name: string; fullPath: string; mtime: Date }[] = [];
     try {
         const entries = fs.readdirSync(buildInfoDir);
@@ -93,30 +105,73 @@ function loadBuildInfoRaw(foundryRoot: string): { raw: any; output: any; compile
         throw new Error(`No build-info JSON files found in ${buildInfoDir}. Run: forge build --build-info`);
     }
 
-    const latestFile = files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0];
-    console.log(`[recon-generate] Using build-info: ${latestFile.name}`);
+    // Cluster by mtime proximity (10s window) — see utils.findLatestBuildInfoCluster.
+    const CLUSTER_WINDOW_MS = 10_000;
+    const sorted = files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+    const anchorTime = sorted[0].mtime.getTime();
+    const cluster = sorted.filter((f) => anchorTime - f.mtime.getTime() <= CLUSTER_WINDOW_MS);
 
-    const stat = fs.statSync(latestFile.fullPath);
-    console.log(`[recon-generate] Reading build-info (${(stat.size / 1024 / 1024).toFixed(1)} MB)...`);
-    const rawContent = fs.readFileSync(latestFile.fullPath, 'utf-8');
-    console.log(`[recon-generate] Parsing JSON...`);
-    const parsed = JSON.parse(rawContent);
-    const { output, compilerVersion: detectedVersion } = normalizeCompilerOutput(parsed);
-    const compilerVersion = detectedVersion || '0.8.0';
+    if (cluster.length > 1) {
+        console.log(`[recon-generate] Detected ${cluster.length} build-info files from latest run; merging.`);
+    }
 
-    return { raw: parsed, output, compilerVersion };
+    const mergedOutput: any = { contracts: {}, sources: {} };
+    const mergedInputSources: Record<string, { content?: string }> = {};
+    let compilerVersion: string | null = null;
+
+    for (const file of cluster) {
+        console.log(`[recon-generate] Using build-info: ${file.name}`);
+        const stat = fs.statSync(file.fullPath);
+        console.log(`[recon-generate] Reading build-info (${(stat.size / 1024 / 1024).toFixed(1)} MB)...`);
+        const rawContent = fs.readFileSync(file.fullPath, 'utf-8');
+        console.log(`[recon-generate] Parsing JSON...`);
+        const parsed = JSON.parse(rawContent);
+        const { output, compilerVersion: detectedVersion } = normalizeCompilerOutput(parsed);
+
+        // First file (newest) wins on per-key collisions.
+        if (output?.contracts) {
+            for (const [filePath, contracts] of Object.entries(output.contracts as Record<string, any>)) {
+                mergedOutput.contracts[filePath] = {
+                    ...(contracts as any),
+                    ...(mergedOutput.contracts[filePath] || {}),
+                };
+            }
+        }
+        if (output?.sources) {
+            for (const [filePath, src] of Object.entries(output.sources as Record<string, any>)) {
+                if (!mergedOutput.sources[filePath]) {
+                    mergedOutput.sources[filePath] = src;
+                }
+            }
+        }
+        if (parsed.input?.sources) {
+            for (const [filePath, entry] of Object.entries(parsed.input.sources as Record<string, any>)) {
+                if (!mergedInputSources[filePath]) {
+                    mergedInputSources[filePath] = entry as any;
+                }
+            }
+        }
+
+        if (!compilerVersion && detectedVersion) {
+            compilerVersion = detectedVersion;
+        }
+    }
+
+    return {
+        output: mergedOutput,
+        inputSources: mergedInputSources,
+        compilerVersion: compilerVersion || '0.8.0',
+    };
 }
 
 /**
  * Extract source contents from build-info input.sources
  */
-function extractSourceContents(raw: any): Map<string, string> {
+function extractSourceContents(inputSources: Record<string, { content?: string }>): Map<string, string> {
     const sourceContents = new Map<string, string>();
-    if (raw.input?.sources) {
-        for (const [filePath, entry] of Object.entries(raw.input.sources)) {
-            if ((entry as any)?.content) {
-                sourceContents.set(filePath, (entry as any).content);
-            }
+    for (const [filePath, entry] of Object.entries(inputSources)) {
+        if (entry?.content) {
+            sourceContents.set(filePath, entry.content);
         }
     }
     return sourceContents;
@@ -129,9 +184,9 @@ export const runDb = async (
     // Build into .recon/out (skipping test/script), reuse if already present
     await ensureBuild(foundryRoot, !!options.forceBuild);
 
-    // Load latest build-info from .recon/out
-    const { raw, output, compilerVersion } = loadBuildInfoRaw(foundryRoot);
-    const sourceContents = extractSourceContents(raw);
+    // Load latest build-info cluster from .recon/out
+    const { output, inputSources, compilerVersion } = loadBuildInfoRaw(foundryRoot);
+    const sourceContents = extractSourceContents(inputSources);
 
     console.log(`[recon-generate] Compiler version: ${compilerVersion}`);
     if (sourceContents.size > 0) {

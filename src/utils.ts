@@ -539,22 +539,27 @@ export const loadBuildInfoFromFile = async (
 };
 
 /**
- * Load the latest build info from a Foundry project.
- *
- * @param foundryRoot - The root directory of the Foundry project
- * @param outputDir - The output directory relative to foundryRoot (default: 'out')
- * @param skipPatterns - Optional array of patterns to skip (e.g., ['test/', 'script/'])
- * @returns Object containing sourceUnits and raw buildOutput
+ * A single build-info file on disk.
  */
-export const loadLatestBuildInfo = async (
-    foundryRoot: string,
-    outputDir: string = 'out',
-    skipPatterns: string[] = [],
-): Promise<BuildInfoResult> => {
-    const outDir = path.join(foundryRoot, outputDir);
-    const buildInfoDir = path.join(outDir, 'build-info');
-    let files: { name: string; path: string; mtime: Date }[] = [];
+export interface BuildInfoFile {
+    name: string;
+    path: string;
+    mtime: Date;
+}
 
+/**
+ * Find the cluster of build-info files produced by the latest `forge build` run.
+ *
+ * Foundry emits one build-info per unique compiler config (e.g. mixed solc
+ * versions), so a single run can produce multiple files. We anchor on the
+ * newest file's mtime and include any file within `clusterWindowMs`. Older
+ * files (from prior runs) are excluded. Returns newest-first ordering.
+ */
+export const findLatestBuildInfoCluster = async (
+    buildInfoDir: string,
+    clusterWindowMs: number = 10_000,
+): Promise<BuildInfoFile[]> => {
+    let files: BuildInfoFile[] = [];
     try {
         const entries = await fs.readdir(buildInfoDir);
         const jsonFiles = entries.filter((f) => f.endsWith('.json'));
@@ -571,8 +576,87 @@ export const loadLatestBuildInfo = async (
         throw new Error(`No build-info JSON files found in ${buildInfoDir}.`);
     }
 
-    const latestFile = files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime())[0].path;
-    return loadBuildInfoFromFile(latestFile, skipPatterns);
+    const sorted = files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+    const anchorTime = sorted[0].mtime.getTime();
+    return sorted.filter((f) => anchorTime - f.mtime.getTime() <= clusterWindowMs);
+};
+
+/**
+ * Merge two build outputs by shallow-combining their `contracts` and `sources` maps.
+ * Keys present in `base` are preserved (base wins on collision).
+ */
+const mergeBuildOutputs = (base: any, next: any): any => {
+    const merged: any = { ...base };
+
+    if (next?.contracts) {
+        merged.contracts = { ...(base?.contracts || {}) };
+        for (const [filePath, contracts] of Object.entries(next.contracts as Record<string, any>)) {
+            merged.contracts[filePath] = {
+                ...(contracts as any),
+                ...(merged.contracts[filePath] || {}),
+            };
+        }
+    }
+
+    if (next?.sources) {
+        merged.sources = { ...(base?.sources || {}) };
+        for (const [filePath, src] of Object.entries(next.sources as Record<string, any>)) {
+            if (!merged.sources[filePath]) {
+                merged.sources[filePath] = src;
+            }
+        }
+    }
+
+    return merged;
+};
+
+/**
+ * Load the latest build info from a Foundry project.
+ *
+ * A single `forge build` run may emit multiple build-info files (one per compiler
+ * config — e.g. mixed solc versions). We cluster files by mtime proximity: the
+ * newest file anchors a window, and any file with an mtime within `clusterWindowMs`
+ * is considered part of the same run. Older files (from prior runs) are ignored.
+ *
+ * @param foundryRoot - The root directory of the Foundry project
+ * @param outputDir - The output directory relative to foundryRoot (default: 'out')
+ * @param skipPatterns - Optional array of patterns to skip (e.g., ['test/', 'script/'])
+ * @param clusterWindowMs - Time window (ms) for grouping build-infos from the same run (default: 10000)
+ * @returns Object containing merged sourceUnits and raw buildOutput
+ */
+export const loadLatestBuildInfo = async (
+    foundryRoot: string,
+    outputDir: string = 'out',
+    skipPatterns: string[] = [],
+    clusterWindowMs: number = 10_000,
+): Promise<BuildInfoResult> => {
+    const outDir = path.join(foundryRoot, outputDir);
+    const buildInfoDir = path.join(outDir, 'build-info');
+    const cluster = await findLatestBuildInfoCluster(buildInfoDir, clusterWindowMs);
+
+    if (cluster.length === 1) {
+        return loadBuildInfoFromFile(cluster[0].path, skipPatterns);
+    }
+
+    // Parse each build-info independently (each has its own AST ID space; feeding
+    // merged sources into a single ASTReader would collide on duplicate IDs).
+    // Then concat sourceUnits (deduped by absolutePath) and merge buildOutput maps.
+    const seenSourcePaths = new Set<string>();
+    const mergedSourceUnits: SourceUnit[] = [];
+    let mergedBuildOutput: any = {};
+
+    for (const f of cluster) {
+        const { sourceUnits, buildOutput } = await loadBuildInfoFromFile(f.path, skipPatterns);
+        for (const unit of sourceUnits) {
+            if (!seenSourcePaths.has(unit.absolutePath)) {
+                seenSourcePaths.add(unit.absolutePath);
+                mergedSourceUnits.push(unit);
+            }
+        }
+        mergedBuildOutput = mergeBuildOutputs(mergedBuildOutput, buildOutput);
+    }
+
+    return { sourceUnits: mergedSourceUnits, buildOutput: mergedBuildOutput };
 };
 
 // --- Extra import resolution utilities ---

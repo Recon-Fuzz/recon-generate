@@ -4,7 +4,7 @@ import { createReadStream } from 'fs';
 import * as path from 'path';
 import yaml from 'yaml';
 import { parser } from 'stream-json';
-import { getEnvPath, getFoundryConfig } from './utils';
+import { findLatestBuildInfoCluster, getEnvPath, getFoundryConfig } from './utils';
 
 const generateHexAddress = (index: number): string => {
     return `0xf${(index + 1).toString().padStart(2, '0')}`;
@@ -89,45 +89,36 @@ const runForgeBuildAndGetLibraries = async (cwd: string, verbose: boolean = fals
         });
     });
 
-    // Find the most recent build-info JSON file
+    // Find the latest build-info cluster — a single `forge build` run can emit
+    // multiple files (one per compiler config), so we stream libraries from all
+    // of them and union the results.
     const foundryConfig = await getFoundryConfig(cwd);
     const buildInfoDir = path.join(cwd, foundryConfig.out, 'build-info');
     if (verbose) {
         console.log(`[VERBOSE] Looking for build-info files in: ${buildInfoDir}`);
     }
 
-    let files: string[];
+    let cluster;
     try {
-        files = await fs.readdir(buildInfoDir);
-    } catch {
-        throw new Error(`Build info directory not found: ${buildInfoDir}. Make sure forge build --build-info completed successfully.`);
+        cluster = await findLatestBuildInfoCluster(buildInfoDir);
+    } catch (e) {
+        throw new Error(`${(e as Error).message} Make sure forge build --build-info completed successfully.`);
     }
 
-    const jsonFiles = files.filter(f => f.endsWith('.json'));
-    if (jsonFiles.length === 0) {
-        throw new Error(`No build-info JSON files found in ${buildInfoDir}`);
+    if (verbose && cluster.length > 1) {
+        console.log(`[VERBOSE] Detected ${cluster.length} build-info files from latest run; streaming each.`);
     }
 
-    // Get the most recent file by modification time
-    let mostRecentFile = jsonFiles[0];
-    let mostRecentTime = 0;
-
-    for (const file of jsonFiles) {
-        const filePath = path.join(buildInfoDir, file);
-        const stats = await fs.stat(filePath);
-        if (stats.mtimeMs > mostRecentTime) {
-            mostRecentTime = stats.mtimeMs;
-            mostRecentFile = file;
+    const allLibraries = new Set<string>();
+    for (const file of cluster) {
+        if (verbose) {
+            console.log(`[VERBOSE] Streaming build-info from: ${file.path}`);
         }
+        const libs = await streamLibrariesFromBuildInfo(file.path, verbose);
+        for (const lib of libs) allLibraries.add(lib);
     }
 
-    const buildInfoPath = path.join(buildInfoDir, mostRecentFile);
-    if (verbose) {
-        console.log(`[VERBOSE] Streaming build-info from: ${buildInfoPath}`);
-    }
-
-    // Stream-parse instead of loading entire file into memory
-    return streamLibrariesFromBuildInfo(buildInfoPath, verbose);
+    return Array.from(allLibraries);
 };
 
 const formatEchidnaYaml = (config: any, libraries: string[]): string => {

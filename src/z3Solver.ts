@@ -148,18 +148,15 @@ const expressionToZ3 = (
     signed: boolean
 ): Z3BitVec | null => {
     if (expr instanceof Literal) {
-        let value = expr.value || '0';
-        // Handle hex values
-        if (value.startsWith('0x')) {
-            value = BigInt(value).toString();
-        }
-        // Handle negative values for signed types
+        // Only numeric literals can be solved as BitVecs. Bool/string/hexString
+        // literals have no BitVec form — skip them instead of letting BigInt throw.
+        if (expr.kind !== 'number') return null;
+        const value = (expr.value || '').trim();
+        if (!/^-?(0x[0-9a-fA-F]+|[0-9]+)$/.test(value)) return null;
         if (value.startsWith('-')) {
             const absVal = BigInt(value.slice(1));
-            // Two's complement
             const maxVal = BigInt(1) << BigInt(bitSize);
-            const signedVal = maxVal - absVal;
-            return ctx.BitVec.val(signedVal, bitSize);
+            return ctx.BitVec.val(maxVal - absVal, bitSize);
         }
         return ctx.BitVec.val(BigInt(value), bitSize);
     }
@@ -287,19 +284,23 @@ const createZ3Constraint = (
 };
 
 /**
- * Parse Z3 value string to BigInt
- * Z3 returns hex values in format like #xFFFF... or decimal strings
+ * Parse Z3 value string to BigInt.
+ * Z3 returns hex values in format like #xFFFF... or decimal strings.
+ * Returns null for unparseable values (e.g., uninterpreted-function expressions
+ * like `keccak256` or `unknown_length` that Z3 couldn't reduce to a literal).
  */
-const parseZ3Value = (valueStr: string): bigint => {
-    // Handle Z3 hex format: #xFFFF... -> 0xFFFF...
+const parseZ3Value = (valueStr: string): bigint | null => {
     if (valueStr.startsWith('#x')) {
-        return BigInt('0x' + valueStr.slice(2));
+        const hex = valueStr.slice(2);
+        if (!/^[0-9a-fA-F]+$/.test(hex)) return null;
+        return BigInt('0x' + hex);
     }
-    // Handle Z3 binary format: #b0101... -> 0b0101...
     if (valueStr.startsWith('#b')) {
-        return BigInt('0b' + valueStr.slice(2));
+        const bin = valueStr.slice(2);
+        if (!/^[01]+$/.test(bin)) return null;
+        return BigInt('0b' + bin);
     }
-    // Handle regular decimal or hex
+    if (!/^-?(0x[0-9a-fA-F]+|[0-9]+)$/.test(valueStr)) return null;
     return BigInt(valueStr);
 };
 
@@ -324,6 +325,9 @@ const solveConstraint = async (
         const valueStr = value.toString();
         let numValue = parseZ3Value(valueStr);
 
+        // Skip uninterpreted/non-numeric model values (keccak256(...), etc.)
+        if (numValue === null) continue;
+
         // Convert to signed if needed
         if (signed && numValue >= BigInt(1) << BigInt(bitSize - 1)) {
             numValue = numValue - (BigInt(1) << BigInt(bitSize));
@@ -345,13 +349,20 @@ export const setZ3Silent = (silent: boolean): void => {
 export const findZ3Solutions = async (fnDef: FunctionDefinition): Promise<Z3Solution[]> => {
     const solutions: Z3Solution[] = [];
 
+    let ctx: Context<"main">;
     try {
-        const { ctx } = await initZ3();
+        ({ ctx } = await initZ3());
+    } catch (e) {
+        if (!silentMode) {
+            console.warn(`[z3] Warning: init failed: ${e}`);
+        }
+        return solutions;
+    }
 
-        // Find all comparison operations
-        const binOps = fnDef.getChildrenByType(BinaryOperation);
+    const binOps = fnDef.getChildrenByType(BinaryOperation);
 
-        for (const binOp of binOps) {
+    for (const binOp of binOps) {
+        try {
             // Only handle equality operator
             if (binOp.operator !== '==') {
                 continue;
@@ -363,15 +374,15 @@ export const findZ3Solutions = async (fnDef: FunctionDefinition): Promise<Z3Solu
             const rightIsTrivial = binOp.vRightExpression instanceof Identifier || binOp.vRightExpression instanceof MemberAccess;
             const leftIsLiteral = binOp.vLeftExpression instanceof Literal;
             const rightIsLiteral = binOp.vRightExpression instanceof Literal;
-            
+
             // Check if right side is an enum value (MemberAccess with type reference)
-            const rightIsEnum = binOp.vRightExpression instanceof MemberAccess && 
+            const rightIsEnum = binOp.vRightExpression instanceof MemberAccess &&
                 binOp.vRightExpression.vExpression instanceof Identifier &&
                 /^[A-Z]/.test(binOp.vRightExpression.vExpression.name); // Enum types typically start with uppercase
-            const leftIsEnum = binOp.vLeftExpression instanceof MemberAccess && 
+            const leftIsEnum = binOp.vLeftExpression instanceof MemberAccess &&
                 binOp.vLeftExpression.vExpression instanceof Identifier &&
                 /^[A-Z]/.test(binOp.vLeftExpression.vExpression.name);
-            
+
             if (leftIsTrivial && (rightIsLiteral || rightIsEnum)) {
                 continue;
             }
@@ -425,11 +436,11 @@ export const findZ3Solutions = async (fnDef: FunctionDefinition): Promise<Z3Solu
                     expression: exprStr
                 });
             }
-        }
-    } catch (e) {
-        // Z3 errors are non-fatal
-        if (!silentMode) {
-            console.warn(`[z3] Warning: ${e}`);
+        } catch (e) {
+            // Per-constraint errors are non-fatal — skip this binOp and continue.
+            if (!silentMode) {
+                console.warn(`[z3] Warning: ${e}`);
+            }
         }
     }
 
