@@ -18,3 +18,4 @@ __pycache__/
 wake-coverage.cov
 
 .DS_Store
+.vscode/

@@ -41,13 +41,13 @@ export class ReconGenerator {
     private abstractContractCache: Map<string, Map<string, boolean>> = new Map();
     private _foundryConfig?: FoundryConfig;
 
-    constructor(private foundryRoot: string, private options: GeneratorOptions) {
+    constructor(protected foundryRoot: string, protected options: GeneratorOptions) {
         if (options.foundryConfig) {
             this._foundryConfig = options.foundryConfig;
         }
     }
 
-    private async getConfig(): Promise<FoundryConfig> {
+    protected async getConfig(): Promise<FoundryConfig> {
         if (!this._foundryConfig) {
             this._foundryConfig = await getFoundryConfig(this.foundryRoot);
             this.logDebug('Resolved foundry config', this._foundryConfig);
@@ -64,7 +64,7 @@ export class ReconGenerator {
         }
     }
 
-    private outDir(): string {
+    protected outDir(): string {
         return path.join(this.foundryRoot, '.recon', 'out');
     }
 
@@ -72,7 +72,7 @@ export class ReconGenerator {
         await fs.mkdir(path.join(this.foundryRoot, '.recon'), { recursive: true });
     }
 
-    private async removePath(p: string) {
+    protected async removePath(p: string) {
         try {
             await fs.rm(p, { recursive: true, force: true });
         } catch {
@@ -92,13 +92,13 @@ export class ReconGenerator {
         });
     }
 
-    private async ensureFoundryConfigExists() {
+    protected async ensureFoundryConfigExists() {
         if (!(await fileExists(this.options.foundryConfigPath))) {
             throw new Error(`foundry.toml not found at ${this.options.foundryConfigPath}. Run recon-generate from a Foundry project root or pass --foundry-config <path>.`);
         }
     }
 
-    private async ensureBuild() {
+    protected async ensureBuild() {
         const outPath = this.outDir();
         if (await fileExists(outPath)) {
             return;
@@ -273,7 +273,7 @@ export class ReconGenerator {
         return isAbstract;
     }
 
-    private async findSourceContracts(): Promise<ContractMetadata[]> {
+    protected async findSourceContracts(): Promise<ContractMetadata[]> {
         const contracts: ContractMetadata[] = [];
         const outDir = this.outDir();
         const config = await this.getConfig();
@@ -402,7 +402,7 @@ export class ReconGenerator {
         return false;
     }
 
-    private paramType(p: any): string {
+    protected paramType(p: any): string {
         if (p.internalType) {
             const parts = p.internalType.trim().split(/\s+/);
             if (parts.length > 1) {
