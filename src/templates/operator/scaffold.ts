@@ -155,16 +155,6 @@ contract ${c.name}Targets is BaseTargets {
     // (e.g. amounts via \`between(...)\`, arrays via a registry) — see GUIDE "Clamping handlers".
 
 ${handlers}
-
-    // ---- generic utility handler ----
-
-    /// Time only advances via actions. Many flows are time-gated, so the fuzzer MUST be able to
-    /// move time. Keep this handler.
-    /// NOTE: without a time handler the suite stalls — time-gated calls never become reachable and
-    /// coverage flatlines.
-    function warp_forward(uint256 secs) public {
-        rvm.warp(block.timestamp + (secs % (7 days * 4 + 1)));
-    }
 }
 `;
 }
