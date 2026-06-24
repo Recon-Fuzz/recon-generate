@@ -1,10 +1,7 @@
 #!/usr/bin/env node
-/* Copy wake builtin Python assets into dist for packaging. */
+/* Copy builtin assets (wake Python helpers + operator Solidity framework) into dist for packaging. */
 const fs = require('fs');
 const path = require('path');
-
-const srcDir = path.resolve(__dirname, '../src/templates/wake/builtins');
-const dstDir = path.resolve(__dirname, '../dist/templates/wake/builtins');
 
 function copyRecursive(src, dst) {
     if (!fs.existsSync(src)) return;
@@ -20,4 +17,10 @@ function copyRecursive(src, dst) {
     }
 }
 
-copyRecursive(srcDir, dstDir);
+const builtinDirs = ['templates/wake/builtins', 'templates/operator/builtins'];
+for (const rel of builtinDirs) {
+    copyRecursive(
+        path.resolve(__dirname, '../src', rel),
+        path.resolve(__dirname, '../dist', rel),
+    );
+}

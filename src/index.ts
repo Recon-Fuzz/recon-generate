@@ -14,6 +14,10 @@ import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
 import { runDictionary } from './dictionary';
 import { runDb } from './db';
+import { runFoundry } from './foundry';
+import { runCertora } from './certora';
+import { runHarness } from './harness';
+import { OperatorGenerator } from './operatorGenerator';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const packageJson = require('../package.json');
@@ -90,24 +94,25 @@ async function main() {
 
     program
         .name('recon-generate')
+        .enablePositionalOptions()
         .version(packageJson.version, '-v, --version', 'Output the current version')
         .description('Scaffold Recon fuzzing suite inside a Foundry project')
         .option('-o, --output <path>', 'Custom output folder for tests (recon will be appended if missing)')
         .option('-r, --recon <path>', 'Path to recon.json configuration')
-        .option('--include <spec>', 'Include filter: e.g. "A,B:{foo(uint256)|bar(address)},C"')
-        .option('--exclude <spec>', 'Exclude filter: e.g. "A:{foo(uint256)},D" or just "B"')
-        .option('--admin <spec>', 'Mark functions as admin: e.g. "A:{foo(uint256),bar()},B:{baz(address)}"')
-        .option('--name <suite>', 'Suite name; affects folder (recon-name) and Crytic artifacts')
-        .option('--mock <names>', 'Comma-separated contract names to generate mocks for')
-        .option('--dynamic-deploy <names>', 'Comma-separated contract names to enable dynamic deploy lists')
+        .option('-i, --include <spec>', 'Include filter: e.g. "A,B:{foo(uint256)|bar(address)},C"')
+        .option('-e, --exclude <spec>', 'Exclude filter: e.g. "A:{foo(uint256)},D" or just "B"')
+        .option('-a, --admin <spec>', 'Mark functions as admin: e.g. "A:{foo(uint256),bar()},B:{baz(address)}"')
+        .option('-n, --name <suite>', 'Suite name; affects folder (recon-name) and Crytic artifacts')
+        .option('-m, --mock <names>', 'Comma-separated contract names to generate mocks for')
+        .option('-d, --dynamic-deploy <names>', 'Comma-separated contract names to enable dynamic deploy lists')
         .option('--debug', 'Print debug info about filters and selection')
-        .option('--coverage', 'Write coverage information to recon-coverage.json (or recon-<name>-coverage.json)')
-        .option('--params', 'Generate input parameters mapping to recon-params.json (or recon-<name>-params.json)')
-        .option('--list', 'List available contracts/functions (after filters) and exit')
-        .option('--force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
-        .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
-        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
-        .option('--scaffold <path>', 'Path to contracts-to-scaffold.json (Scout V2 output)');
+        .option('-c, --coverage', 'Write coverage information to recon-coverage.json (or recon-<name>-coverage.json)')
+        .option('-p, --params', 'Generate input parameters mapping to recon-params.json (or recon-<name>-params.json)')
+        .option('-l, --list', 'List available contracts/functions (after filters) and exit')
+        .option('-f, --force', 'Replace existing generated suite output (under --output). Does not rebuild .recon/out.')
+        .option('-b, --force-build', 'Delete .recon/out to force a fresh forge build before generating')
+        .option('-g, --foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('-s, --scaffold <path>', 'Path to contracts-to-scaffold.json (Scout V2 output)');
 
     program
         .command('coverage')
@@ -306,16 +311,16 @@ async function main() {
     program
         .command('wake')
         .description('Generate Python fuzzing suite using Wake framework')
-        .option('--include <spec>', 'Include filter: e.g. "A,B:{foo(uint256)|bar(address)},C"')
-        .option('--exclude <spec>', 'Exclude filter: e.g. "A:{foo(uint256)},D" or just "B"')
-        .option('--admin <spec>', 'Mark functions as admin: e.g. "A:{foo(uint256),bar()},B:{baz(address)}"')
-        .option('--name <suite>', 'Suite name; affects folder (tests/recon-name)')
+        .option('-i, --include <spec>', 'Include filter: e.g. "A,B:{foo(uint256)|bar(address)},C"')
+        .option('-e, --exclude <spec>', 'Exclude filter: e.g. "A:{foo(uint256)},D" or just "B"')
+        .option('-a, --admin <spec>', 'Mark functions as admin: e.g. "A:{foo(uint256),bar()},B:{baz(address)}"')
+        .option('-n, --name <suite>', 'Suite name; affects folder (tests/recon-name)')
         .option('-o, --output <path>', 'Custom output folder for tests')
         .option('--debug', 'Print debug info about filters and selection')
-        .option('--list', 'List available contracts/functions (after filters) and exit')
-        .option('--force', 'Replace existing generated suite output')
-        .option('--force-build', 'Delete .recon/out to force a fresh forge build before generating')
-        .option('--foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('-l, --list', 'List available contracts/functions (after filters) and exit')
+        .option('-f, --force', 'Replace existing generated suite output')
+        .option('-b, --force-build', 'Delete .recon/out to force a fresh forge build before generating')
+        .option('-g, --foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
         .action(async (opts, cmd) => {
             const workspaceRoot = process.cwd();
 
@@ -356,6 +361,133 @@ async function main() {
             }
 
             await generator.run();
+        });
+
+    program
+        .command('foundry [name]')
+        .description('Scaffold a basic Foundry test (setUp deploys the given contracts) under the test folder')
+        .option('-c, --contracts <names>', 'Comma-separated contract names to scaffold, e.g. "Staking,VoteToken"')
+        .option('--contract <names>', 'Alias of --contracts')
+        .option('-r, --roles <names>', 'Comma-separated actor names created via makeAddr in setUp, e.g. "alice,bob,admin"')
+        .option('-o, --output <path>', 'Output folder for the test file (defaults to the Foundry test dir)')
+        .option('-f, --force', 'Overwrite the test file if it already exists')
+        .option('-g, --foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async (name, opts) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfigPath = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfigPath);
+
+            const contracts = String(opts.contracts || opts.contract || '')
+                .split(',')
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+
+            if (!contracts.length) {
+                console.error('No contracts provided. Use -c/--contracts "A,B,C".');
+                process.exit(1);
+            }
+
+            const roles = String(opts.roles || '')
+                .split(',')
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+
+            await runFoundry(foundryRoot, {
+                contracts,
+                roles,
+                name: name ? String(name) : undefined,
+                output: opts.output,
+                force: !!opts.force,
+            });
+        });
+
+    program
+        .command('certora')
+        .description('Scaffold Certora specs + confs (one per contract) under certora/')
+        .option('-c, --contracts <names>', 'Comma-separated contract names, e.g. "Staking,VoteToken"')
+        .option('--contract <names>', 'Alias of --contracts')
+        .option('--harness', 'Also scaffold AST-driven harnesses (flattened getters, internal-fn wrappers, munged sources, links)')
+        .option('-o, --output <path>', 'Base output folder (default: certora)')
+        .option('-f, --force', 'Overwrite existing spec/conf files')
+        .option('-g, --foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .action(async (opts) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfigPath = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfigPath);
+
+            const contracts = String(opts.contracts || opts.contract || '')
+                .split(',')
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+
+            if (!contracts.length) {
+                console.error('No contracts provided. Use -c/--contracts "A,B,C".');
+                process.exit(1);
+            }
+
+            if (opts.harness) {
+                await runHarness(foundryRoot, { contracts, output: opts.output, force: !!opts.force });
+            } else {
+                await runCertora(foundryRoot, { contracts, output: opts.output, force: !!opts.force });
+            }
+        });
+
+    program
+        .command('operator <action> [contracts]')
+        .description(
+            'Scaffold an operator-flavored (rvm cheatcode-driven) suite. ' +
+                'action = init | add | property (property takes a <Name>)',
+        )
+        .option('-o, --output <path>', 'Output base folder (default: the Foundry test dir)')
+        .option('-n, --name <suite>', 'Suite name; folder becomes recon-operator-<name>')
+        .option('-f, --force', 'Replace an existing suite (init only)')
+        .option('-g, --foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('--debug', 'Print debug info')
+        .action(async (action, contracts, opts) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfigPath = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfigPath);
+            const forgeConfig = await getFoundryConfig(foundryRoot);
+
+            const names = String(contracts || '')
+                .split(',')
+                .map((s: string) => s.trim())
+                .filter(Boolean);
+
+            const suiteRaw = opts.name ? String(opts.name).trim() : '';
+            const suiteSnake = suiteRaw ? snake(suiteRaw) : '';
+            const suiteFolderName = suiteSnake ? `recon-operator-${suiteSnake}` : 'recon-operator';
+            const baseOut = opts.output ? String(opts.output) : forgeConfig.test;
+            const baseOutPath = path.isAbsolute(baseOut) ? baseOut : path.join(foundryRoot, baseOut);
+            const suiteDir = path.join(baseOutPath, suiteFolderName);
+
+            const gen = new OperatorGenerator(foundryRoot, {
+                suiteDir,
+                foundryConfigPath,
+                foundryConfig: forgeConfig,
+                contracts: names,
+                force: !!opts.force,
+                debug: !!opts.debug,
+            });
+
+            if (action === 'init') {
+                await gen.init();
+            } else if (action === 'add') {
+                await gen.add();
+            } else if (action === 'property') {
+                if (!names.length) {
+                    console.error(
+                        'operator property requires a name, e.g. `operator property GlobalSolvency`.',
+                    );
+                    process.exit(1);
+                }
+                await gen.property(names[0]);
+            } else {
+                console.error(
+                    `Unknown operator action '${action}'. Use 'init', 'add', or 'property'.`,
+                );
+                process.exit(1);
+            }
         });
 
     program
