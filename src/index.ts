@@ -14,6 +14,7 @@ import { runLink as runLink2 } from './link2';
 import { runSourcemap } from './sourcemap';
 import { runDictionary } from './dictionary';
 import { runDb } from './db';
+import { runRaw } from './rawGenerator';
 import { runFoundry } from './foundry';
 import { runCertora } from './certora';
 import { runHarness } from './harness';
@@ -306,6 +307,25 @@ async function main() {
             const foundryRoot = path.dirname(foundryConfig);
 
             await runDb(foundryRoot, { output: opts.output, forceBuild: !!opts.forceBuild });
+        });
+
+    program
+        .command('raw')
+        .description('Emit a stripped-skeleton mirror of src/ (empty bodies) for reimplement-and-diff bug hunting')
+        .option('-o, --out <path>', 'Output directory for the stripped skeleton', 'src_raw')
+        .option('-g, --foundry-config <path>', 'Path to foundry.toml (defaults to ./foundry.toml)')
+        .option('-b, --force-build', 'Delete .recon/out to force a fresh forge build before generating')
+        .option('-f, --force', 'Overwrite a non-empty output directory')
+        .action(async (opts) => {
+            const workspaceRoot = process.cwd();
+            const foundryConfig = getFoundryConfigPath(workspaceRoot, opts.foundryConfig);
+            const foundryRoot = path.dirname(foundryConfig);
+
+            await runRaw(foundryRoot, {
+                out: opts.out || 'src_raw',
+                forceBuild: !!opts.forceBuild,
+                force: !!opts.force,
+            });
         });
 
     program
